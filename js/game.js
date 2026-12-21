@@ -992,7 +992,7 @@
         S = newSave((name || '').trim() || 'Hero', cls, race, sub, Object.assign({}, assign));
         recalc(); C.longRest(S.res, stats);
         el.classList.remove('on');
-        restockShop(true); startGame(); save();
+        startGame(); save();
         modal('<h3>Welcome to Emberfall</h3><p>' + esc(S.name) + ' the ' + esc(R.raceLabel(race, sub)) + ' ' + R.CLASSES[cls].name + ' walks the roads on their own, rolling real dice for every step and every attack. Pick a road on the <b>Map</b>. When a boss or rare turns up, <b>you</b> choose: fight it yourself turn by turn, let your hero fight, or avoid it.</p><p class="muted">You start with 2 Potions of Healing and your class\'s gear. Gear drops from monsters; the Shop sells potions and gear for gold.</p>', [{ text: "Let's go", primary: true }]);
       };
     };
