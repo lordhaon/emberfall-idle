@@ -212,13 +212,13 @@
     const h = S.travel.hold; if (!h || BF.on) return;
     const m = h.m;
     modal('<h3>' + (h.kind === 'boss' ? 'Boss: ' : 'Rare: ') + esc(m.name) + '</h3><p>CR ' + m.cr + ', AC ' + m.ac + ', ' + m.hp + ' HP. ' + (h.kind === 'boss' ? 'It blocks the road.' : 'It hasn\'t seen you yet.') + '</p><p class="muted">You have ' + S.res.hp + ' / ' + C.maxHp(stats, S.res) + ' HP.</p>', [
-      { text: 'Avoid it', fn: () => { S.travel.hold = null; Wd.say('You give ' + m.name + ' a wide berth.'); resume(); save(); } },
+      { text: 'Avoid it', fn: () => { S.travel.hold = null; Wd.say('You give ' + m.name + ' a wide berth.', '', 'fight'); resume(); save(); } },
       { text: 'Let ' + S.name + ' fight', fn: () => { S.travel.hold = null; B.m = m; B.monHpShown = m.hp; FX.setMonster(m); setPhase('walk'); save(); } },
       { text: 'Fight it yourself', primary: true, fn: () => { S.travel.hold = null; startHandFight(m, { kind: 'road', onEnd: handFightEnd }); } },
     ]);
   }
   function startFight() {
-    setPhase('fight');
+    setPhase('fight'); noteBeast(B.m);
     B.f = C.newFight(stats, S.res, B.m, { boss: !!B.m.boss });
     B.heroHpShown = S.res.hp;
     log((B.f.heroFirst ? 'You act first' : B.m.name + ' acts first') + ' (initiative ' + B.f.heroInit + ' vs ' + B.f.monInit + ').');
@@ -230,15 +230,23 @@
     else { C.monsterTurn(f); B.nextSide = 'hero'; }
     B.queue.push(...f.events); f.events.length = 0;
   }
+  // the bestiary: each kind met (once per monster) and killed
+  function noteBeast(m, killed) {
+    S.bestiary = S.bestiary || {};
+    const b = S.bestiary[m.name] || (S.bestiary[m.name] = { cr: m.cr, seen: 0, killed: 0 });
+    if (!m.met) { m.met = true; b.seen++; }
+    if (killed) b.killed++;
+  }
   // a win anywhere: XP, gold, a drop (always from bosses and rares), quests
   function winRewards(m) {
+    noteBeast(m, true);
     const xp = Math.round(m.xp * (1 + (stats.xp || 0) / 100)), g0 = S.gold;
     S.stats.kills++; if (m.boss) S.stats.bosses++;
     gainXp(xp); gainGold(m.gold);
     let it = null, kept = null;
     if (m.boss || m.rare || Math.random() < R.DROP_CHANCE) { it = dropItem(m.crIndex, !!(m.boss || m.rare)); kept = addItem(it, true); }
     Wd.onKill(m);
-    Wd.say(m.name + ' defeated: +' + fmt(xp) + ' XP, +' + fmt(S.gold - g0) + ' gold' + (it ? ', ' + it.name + (kept === 'sold' ? ' (sold)' : '') : '') + '.', 'g');
+    Wd.say(m.name + ' defeated: +' + fmt(xp) + ' XP, +' + fmt(S.gold - g0) + ' gold' + (it ? ', ' + it.name + (kept === 'sold' ? ' (sold)' : '') : '') + '.', 'g', 'fight');
     if (it && kept === 'kept' && !m.boss && !m.rare) { toast('Found ' + rarSpan(it)); sfx('item'); }
     return { xp, gold: S.gold - g0, it, kept };
   }
@@ -264,7 +272,7 @@
       const r = winRewards(m);
       modal('<h3>Victory!</h3><p>' + esc(m.name) + ' is defeated.</p><p>+' + fmt(r.xp) + ' XP · +' + fmt(r.gold) + ' gold</p>' + (r.it ? '<p>Loot: ' + rarSpan(r.it) + (r.kept === 'sold' ? ' (bag full, sold)' : '') + '</p>' : ''), [{ text: 'Onward', primary: true }]);
       if (!checkRest()) resume();
-    } else if (fled) { Wd.say('You slip away from ' + m.name + '.'); resume(); }
+    } else if (fled) { Wd.say('You slip away from ' + m.name + '.', '', 'fight'); resume(); }
     else goDown(m.name + ' drops you to 0 hit points.');
   }
 
@@ -615,8 +623,8 @@
     bb.style.display = t.hold ? '' : 'none';
     bb.classList.toggle('ready', !!t.hold);
     if (t.hold) bb.textContent = '⚔ ' + t.hold.m.name.toUpperCase() + ': CHOOSE';
-    tabDot('hero', !!S.pendingAsi);
-    tabDot('quests', !!(S.quests && S.quests.log.some((q) => q.done && !q.claimed)));
+    tabDot('hero', !!S.pendingAsi || questReady());
+
   }
 
   function tabDot(t, on) {
@@ -624,16 +632,29 @@
     if (on && !d) b.insertAdjacentHTML('beforeend', '<span class="dot"></span>'); else if (!on && d) d.remove();
   }
   $('chips').onclick = (e) => { const c = e.target.closest('.chip'); if (c) toast(c.dataset.tip); };
-  let tab = 'hero', lastPanel = '';
+  let tab = 'hero', heroSub = 'hero', lastPanel = '';
+  const questReady = () => !!(S.quests && S.quests.log.some((q) => q.done && !q.claimed));
+  // the Hero tab holds three pages: the hero, gear and quests
+  function heroTabs() {
+    const subs = [['hero', 'Hero', S.pendingAsi], ['gear', 'Gear', false], ['quests', 'Quests', questReady()]];
+    return '<div class="subtabs">' + subs.map(([k, n, dot]) => '<button data-sub="' + k + '"' + (k === heroSub ? ' class="on"' : '') + '>' + n + (dot ? ' <span class="sdot"></span>' : '') + '</button>').join('') + '</div>';
+  }
+  function partyPanel() {
+    return '<h3>Party & Guild</h3><p class="muted">Coming with online play.</p>' +
+      '<div class="quest"><b>Party</b><div class="qd muted">Adventure with other heroes. Not open yet.</div></div>' +
+      '<div class="quest"><b>Guild</b><div class="qd muted">Join or found a guild. Not open yet.</div></div>';
+  }
   function renderPanel() {
     dirty = false;
     const p = $('panel');
-    const html = tab === 'hero' ? heroPanel() : tab === 'gear' ? gearPanel() : tab === 'map' ? Wd.panelMap() : tab === 'shop' ? shopPanel() : tab === 'quests' ? Wd.panelQuests() : menuPanel();
+    const html = tab === 'hero' ? heroTabs() + (heroSub === 'gear' ? gearPanel() : heroSub === 'quests' ? Wd.panelQuests() : heroPanel())
+      : tab === 'party' ? partyPanel() : tab === 'map' ? Wd.panelMap() : tab === 'shop' ? shopPanel() : menuPanel();
     if (html === lastPanel) return;
     lastPanel = html;
     p.innerHTML = html;
     bindPanel();
-    if (tab === 'quests') Wd.bindQuests(p);
+    p.querySelectorAll('[data-sub]').forEach((b) => b.onclick = () => { heroSub = b.dataset.sub; renderPanel(); });
+    if (tab === 'hero' && heroSub === 'quests') Wd.bindQuests(p);
     if (tab === 'map') Wd.bindMap(p);
   }
   const avgTurn = (s) => {
@@ -907,6 +928,7 @@
       const r = Wd.rollStep(sim);
       if (r && r.fight) {
         const m = r.fight, f = C.runFight(stats, res, m, S.settings);
+        noteBeast(m, f.won);
         t += f.round * ROUND_SECONDS + 1.2;
         if (f.won) {
           out.kills++; S.stats.kills++;
@@ -1055,7 +1077,7 @@
   // ---------- the world: zone maps and the quest board (js/world.js) ----------
   const Wd = window.EFWorld({
     R, C, FX, ZONES, VERSIONS, BOOK_NAMES, esc, fmt, rarSpan, toast, modal, addItem, dropItem, gainGold, gainXp, gotoTab, save,
-    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, adSkipRest, adAvailable, BAG_MAX, sfx,
+    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, adSkipRest, noteBeast, adAvailable, BAG_MAX, sfx,
     dirty: () => { dirty = true; },
     setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
     onRoad: () => { resume(); dirty = true; },

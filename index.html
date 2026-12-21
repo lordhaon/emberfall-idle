@@ -74,6 +74,10 @@
   #tabs button.on b { filter: none; }
   #app.collapsed #tabs button.on { background: none; }
   #tabs button .dot { position: absolute; top: 3px; right: 14px; width: 8px; height: 8px; border-radius: 50%; background: var(--ember); }
+  .subtabs { display: flex; gap: 4px; flex-wrap: wrap; margin: -2px 0 8px; }
+  .subtabs button { flex: 1 0 auto; padding: 5px 8px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--dim); font-size: 12px; font-weight: 700; }
+  .subtabs button.on { background: #3a2818; border-color: var(--ember); color: var(--ember2); }
+  .subtabs .sdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ember); vertical-align: 1px; }
   #panel { flex: 1; min-height: 0; overflow-y: auto; margin: 6px 6px 4px; padding: 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; }
   h3 { margin: 4px 0 8px; font-size: 14px; color: var(--ember2); }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #2f2338; }
@@ -194,9 +198,8 @@
   </div>
   <div id="tabs">
     <button data-tab="hero" class="on"><b>🛡️</b><small>Hero</small></button>
-    <button data-tab="gear"><b>🎒</b><small>Gear</small></button>
+    <button data-tab="party"><b>👥</b><small>Party</small></button>
     <button data-tab="map"><b>🗺️</b><small>Map</small></button>
-    <button data-tab="quests"><b>📜</b><small>Quests</small></button>
     <button data-tab="shop"><b>⚖️</b><small>Shop</small></button>
     <button data-tab="menu"><b>⚙️</b><small>Menu</small></button>
   </div>

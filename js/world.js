@@ -89,9 +89,13 @@
     }
     const T = () => S().travel;
     const sfx = (n) => api.sfx && api.sfx(n);
-    function say(text, cls) {
+    // cat: the journal page a line belongs on (road, fight, loot, npc); without one, monster lines go to fights
+    let sayCat = null;
+    const OLD_LOOT = /chest|lost purse|still corked|Half buried|You buy|Token shop|lying in the grass/, OLD_NPC = /cleric|farmer|merchant|pilgrim/;
+    const catOf = (l) => l.k || (l.c === 'm' || l.c === 'r' || / defeated:/.test(l.t) ? 'fight' : l.c === 'n' || OLD_NPC.test(l.t) ? 'npc' : OLD_LOOT.test(l.t) ? 'loot' : 'road');   // old lines have no k
+    function say(text, cls, cat) {
       const t = T(); if (!t) return;
-      t.log.push({ t: text, c: cls || '' }); if (t.log.length > 40) t.log.shift();
+      t.log.push({ t: text, c: cls || '', k: cat || sayCat || undefined }); if (t.log.length > 200) t.log.shift();
       api.dirty();
     }
     // the area you are in: the first half of a road is in the area you left, the second half in the one you go to
@@ -145,7 +149,7 @@
       if (kind === 'event') return event(z, sim);
       if (kind === 'item') return findItem(z, sim);
       if (kind === 'chest') return chest(z, sim);
-      if (kind === 'npc') return npc(z, sim);
+      if (kind === 'npc') { sayCat = 'npc'; try { return npc(z, sim); } finally { sayCat = null; } }
       if (kind === 'rare') { const m = makeRare(z); say('A rare creature crosses your path: ' + m.name + '!', 'r'); return holdFor(m, 'rare'); }
       if (kind === 'boss') { const m = api.makeBoss(z); say(m.name + ' blocks the road!', 'r'); return holdFor(m, 'boss'); }
       return null;
@@ -157,7 +161,7 @@
       return m;
     }
     // a boss or rare waits for your choice: fight it yourself, let the hero fight, or avoid it
-    function holdFor(m, kind) { T().hold = { m, kind }; api.save(); return { hold: m, kind }; }
+    function holdFor(m, kind) { if (api.noteBeast) api.noteBeast(m); T().hold = { m, kind }; api.save(); return { hold: m, kind }; }
     function arrive(sim) {
       const t = T(), z = t.to;
       t.at = z; t.from = null; t.to = null; t.step = 0; t.len = 0; t.offer = null; t.wander = false;
@@ -199,10 +203,10 @@
       const s = S(), cr = R.stageCrIndex(zoneTop(z)), ref = R.makeMonster(cr, {});
       const r = Math.random();
       if (!sim) sfx(r < 0.8 ? 'coin' : 'item');
-      if (r < 0.5) { const g = Math.round(ref.gold * rint(1, 3)); api.gainGold(g); if (!sim) say('Something glints in the dirt: a lost purse, +' + fmt(g) + ' gold.', 'g'); return null; }
-      if (r < 0.8) { const k = potionKey(z); s.res.potions[k] = (s.res.potions[k] || 0) + 1; if (!sim) say('You find a ' + potionName(k) + ', still corked.', 'g'); return null; }
+      if (r < 0.5) { const g = Math.round(ref.gold * rint(1, 3)); api.gainGold(g); if (!sim) say('Something glints in the dirt: a lost purse, +' + fmt(g) + ' gold.', 'g', 'loot'); return null; }
+      if (r < 0.8) { const k = potionKey(z); s.res.potions[k] = (s.res.potions[k] || 0) + 1; if (!sim) say('You find a ' + potionName(k) + ', still corked.', 'g', 'loot'); return null; }
       const it = api.dropItem(cr, false), kept = api.addItem(it, true);
-      if (!sim) say('Half buried by the path: ' + it.name + (kept === 'sold' ? ' (sold: bag full or auto-sell)' : '') + '.', 'g');
+      if (!sim) say('Half buried by the path: ' + it.name + (kept === 'sold' ? ' (sold: bag full or auto-sell)' : '') + '.', 'g', 'loot');
       else if (kept === 'kept') sim.items.push(it);
       return null;
     }
@@ -226,7 +230,7 @@
         if (Math.random() < 0.35) { const it = api.dropItem(cr, false), kept = api.addItem(it, true); parts.push(it.name + (kept === 'sold' ? ' (sold)' : '')); if (sim && kept === 'kept') sim.items.push(it); }
         line += ' Inside: ' + parts.join(', ') + '.';
       }
-      if (!sim) { say(line, 'g'); sfx(pickOk || forceOk ? 'chest' : 'locked'); }
+      if (!sim) { say(line, 'g', 'loot'); sfx(pickOk || forceOk ? 'chest' : 'locked'); }
       return null;
     }
     // ---------- NPCs: a trader, someone who needs help, gossip, a healer ----------
@@ -276,7 +280,7 @@
     function questStep(q, z, sim) {
       if (q.kind === 'hunt') { const m = api.makeMonster(q.target, z, zoneStage(z)); if (!sim) say('Tracks in the mud: the ' + api.BOOK_NAMES[q.target] + ' you are hunting. ' + m.name + '!', 'm'); return { fight: m }; }
       if (q.kind === 'collect') {
-        if (Math.random() < 0.5) { q.have++; if (!sim) say('You find a ' + QUEST_ITEMS[q.target] + ' lying in the grass (' + Math.min(q.have, q.need) + '/' + q.need + ').', 'g'); checkDone(q, sim); return null; }
+        if (Math.random() < 0.5) { q.have++; if (!sim) say('You find a ' + QUEST_ITEMS[q.target] + ' lying in the grass (' + Math.min(q.have, q.need) + '/' + q.need + ').', 'g', 'loot'); checkDone(q, sim); return null; }
         let ty = q.target; if (api.VERSIONS[ty]) ty = pick(api.VERSIONS[ty]);
         const m = api.makeMonster(ty, z, zoneStage(z)); if (!sim) say('You spot ' + m.name + ', just what your quest needs.', 'm'); return { fight: m };
       }
@@ -287,7 +291,7 @@
       s.gold -= o.price;
       if (o.potion) s.res.potions[o.potion] = (s.res.potions[o.potion] || 0) + 1;
       else api.addItem(o.item);
-      say('You buy the ' + o.name + '.', 'g'); t.offer = null; api.save();
+      say('You buy the ' + o.name + '.', 'g', 'loot'); t.offer = null; api.save();
     }
 
     // ---------- quests ----------
@@ -364,7 +368,7 @@
       const h = T().help;
       if (h) {
         h.have++;
-        if (h.have >= h.need) { api.gainGold(h.gold); api.gainXp(h.xp); if (!sim) say('The road is clear. The farmer pays you ' + fmt(h.gold) + ' gold (+' + fmt(h.xp) + ' XP).', 'g'); T().help = null; }
+        if (h.have >= h.need) { api.gainGold(h.gold); api.gainXp(h.xp); if (!sim) say('The road is clear. The farmer pays you ' + fmt(h.gold) + ' gold (+' + fmt(h.xp) + ' XP).', 'g', 'npc'); T().help = null; }
       }
       api.dirty();
     }
@@ -394,7 +398,7 @@
       else if (o.type === 'potion') s.res.potions[o.key] = (s.res.potions[o.key] || 0) + o.n;
       else if (o.type === 'skip') { s.skips = s.skips || { short: 0, long: 0 }; s.skips[o.kind]++; }
       else if (o.type === 'boost') { s.boosts = s.boosts || {}; s.boosts[o.key] = Math.max(Date.now(), s.boosts[o.key] || 0) + BOOST_MS; }
-      say('Token shop: you trade ' + o.price + ' token' + (o.price > 1 ? 's' : '') + ' for ' + offerName(o) + '.', 'g');
+      say('Token shop: you trade ' + o.price + ' token' + (o.price > 1 ? 's' : '') + ' for ' + offerName(o) + '.', 'g', 'loot');
       api.toast('🎟 ' + esc(offerName(o))); sfx('buy'); api.save();
     }
     function tokenShopHtml() {
@@ -462,10 +466,26 @@
         h += '<div class="board"><h4>Quest Board · ' + esc(s.quests.day) + '</h4>' + s.quests.board.map((q) => questCard(q, true)).join('') + '</div>';
         h += tokenShopHtml();
       }
-      h += '<h4>Journal</h4><div class="journal">' + t.log.slice(-14).reverse().map((l) => '<div class="' + l.c + '">' + esc(l.t) + '</div>').join('') + '</div>';
+      h += journalHtml();
       return h;
     }
+    // ---------- the journal: every line, or one page of it, and the bestiary ----------
+    const JPAGES = [['all', 'All'], ['road', 'Road'], ['fight', 'Fights'], ['loot', 'Loot'], ['npc', 'NPCs & rumors'], ['beasts', 'Bestiary']];
+    let jpage = 'all';
+    function journalHtml() {
+      let h = '<h4>Journal</h4><div class="subtabs">' + JPAGES.map(([k, n]) => '<button data-jpage="' + k + '"' + (k === jpage ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div>';
+      if (jpage === 'beasts') return h + bestiaryHtml();
+      const lines = T().log.filter((l) => jpage === 'all' || catOf(l) === jpage).slice(-40).reverse();
+      if (!lines.length) return h + '<p class="muted">Nothing here yet.</p>';
+      return h + '<div class="journal">' + lines.map((l) => '<div class="' + l.c + '">' + esc(l.t) + '</div>').join('') + '</div>';
+    }
+    function bestiaryHtml() {
+      const b = S().bestiary || {}, names = Object.keys(b).sort((x, y) => b[y].killed - b[x].killed || b[y].seen - b[x].seen);
+      if (!names.length) return '<p class="muted">Monsters you meet on the road are written here.</p>';
+      return '<p class="muted">' + names.length + (names.length === 1 ? ' kind' : ' kinds') + ' met</p>' + names.map((n) => '<div class="row"><span>' + esc(n) + ' <span class="muted">CR ' + esc(String(b[n].cr)) + '</span></span><span class="muted">met ' + b[n].seen + ' · <b style="color:var(--text)">killed ' + b[n].killed + '</b></span></div>').join('');
+    }
     function bindMap(p) {
+      p.querySelectorAll('[data-jpage]').forEach((b) => b.onclick = () => { jpage = b.dataset.jpage; api.dirty(); });
       p.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => travelTo(+b.dataset.go));
       const w = p.querySelector('[data-wander]'); if (w) w.onclick = wander;
       const c = p.querySelector('[data-camp]'); if (c) c.onclick = () => api.camp();
