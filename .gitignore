@@ -1,0 +1,11 @@
+# signing key and its passwords: never commit (back them up somewhere safe)
+android/emberfall.keystore
+android/keystore.properties
+*.keystore
+*.jks
+# build output and local machine settings
+android/build/
+android/.gradle/
+android/www-assets/
+android/local.properties
+android/*.apk

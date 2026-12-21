@@ -1,0 +1,53 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Monster versions</title>
+<style>body{background:#16121c;color:#e8dcc8;font:13px sans-serif;margin:10px}h2{color:#ffb050;margin:12px 0 4px;font-size:15px}.row{display:flex;gap:8px;flex-wrap:wrap}.c{text-align:center;width:190px}canvas{image-rendering:pixelated;background:#2a2234;border:1px solid #403450;width:186px;height:150px}</style></head>
+<body><div id=root></div>
+<script type=module>
+import { createFrame, clearFrame, createFx, composite } from './pixelfx/core/index.js';
+import * as M from './js/monsters.js';
+import './js/scene.js';
+import * as slime from './pixelfx/fx/critters/slime.js';
+import * as bat from './pixelfx/fx/critters/bat.js';
+import * as snake from './pixelfx/fx/critters/snake.js';
+import * as frog from './pixelfx/fx/critters/frog.js';
+import * as wisp from './pixelfx/fx/critters/wisp.js';
+import * as ghost from './pixelfx/fx/critters/ghost.js';
+import * as skull from './pixelfx/fx/critters/flying-skull.js';
+import * as eyeball from './pixelfx/fx/critters/eyeball.js';
+const fx = (mod, o = {}) => ({ mod, o });
+const hum = (monster, weapon, offhand) => ({ hum: { monster, tint: 0, gear: { weapon: weapon && { base: weapon }, offhand: offhand ? {} : null } } });
+const groups = [
+  ['Ooze (slime)', [['Ooze (now)', fx(slime)], ['Ochre Jelly', fx(slime, { palette: ['#1a1004', '#3a2408', '#6a440e', '#a86a14', '#e09a2a', '#ffc85a', '#fff0b0'] })], ['Gelatinous Cube', fx(M.gelCube)]]],
+  ['Giant Bat', [['Giant Bat (now)', fx(bat, { flip: true })], ['Stirge', fx(M.stirge)], ['Swarm of Bats', fx(M.batSwarm, { flip: true })]]],
+  ['Giant Poisonous Snake', [['Poisonous Snake (now)', fx(snake, { flip: true })], ['Giant Constrictor Snake', fx(snake, { flip: true, palette: ['#140c06', '#2e1c0c', '#4a3014', '#6e4a20', '#9a6e34', '#c89a5a', '#f0d8a8'], belly: ['#3a2a14', '#8a7040', '#d8c088'] })], ['Giant Frog', fx(frog, { flip: true })]]],
+  ["Will-o'-Wisp", [["Will-o'-Wisp (now)", fx(wisp)], ['Magma Mephit', fx(M.mephit, { tint: 0 })], ['Ice Mephit', fx(M.mephit, { tint: 1 })]]],
+  ['Ghost', [['Ghost (now)', fx(ghost)], ['Specter', fx(ghost, { palette: ['#06040c', '#120a1e', '#221436', '#3a2258', '#5a3a80', '#8a6ab0', '#c8b0e8'] })], ['Banshee', fx(ghost, { palette: ['#0a1410', '#14281e', '#244a36', '#3e7a5a', '#6ab08a', '#a8e0c0', '#f0fff8'] })]]],
+  ['Flameskull', [['Flameskull (now)', fx(skull)], ['Crawling Claw', fx(M.crawlingClaw)]]],
+  ['Spectator (eyeball)', [['Spectator (now)', fx(eyeball)], ['Gazer', fx(eyeball, { iris: ['#2a0c0c', '#6a1a1a', '#c03a2a', '#f08a5a', '#ffe0b0'], flesh: ['#0c0c1e', '#1a1a4a', '#2c2c7c', '#4a4ab0', '#7a7ae0'] })]]],
+  ['Goblin', [['Goblin (now)', hum('goblin', 'scimitar')], ['Hobgoblin', hum('hobgoblin', 'longsword', true)], ['Bugbear', hum('bugbear', 'mace')]]],
+  ['Skeleton', [['Skeleton (now)', hum('skeleton', 'shortsword')], ['Zombie', hum('zombie', null)], ['Ghoul', hum('ghoul', 'claws')]]],
+];
+const live = [], root = document.getElementById('root');
+const W = 124, H = 100;
+for (const [title, opts] of groups) {
+  root.insertAdjacentHTML('beforeend', `<h2>${title}</h2>`);
+  const row = document.createElement('div'); row.className = 'row'; root.appendChild(row);
+  for (const [name, spec] of opts) {
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const d = document.createElement('div'); d.className = 'c'; d.append(cv, Object.assign(document.createElement('div'), { textContent: name })); row.appendChild(d);
+    const L = { cv, ctx: cv.getContext('2d') };
+    if (spec.hum) L.hum = spec.hum;
+    else { L.fr = createFrame(W, H); L.img = new ImageData(W, H); L.fx = createFx(spec.mod, { x: W / 2, y: H - 10, seed: 1, ...spec.o }); }
+    live.push(L);
+  }
+}
+let last = performance.now(), T = 0;
+function tick(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; T += dt;
+  for (const L of live) {
+    if (L.hum) { const c = EFX.portrait(L.hum, 1, T); L.ctx.fillStyle = '#342230'; L.ctx.fillRect(0, 0, W, H); L.ctx.save(); L.ctx.translate(W, 0); L.ctx.scale(-1, 1); L.ctx.drawImage(c, 22, 30); L.ctx.restore(); continue; }
+    L.fx.update(dt); clearFrame(L.fr); L.fx.draw(L.fr, 'back'); L.fx.draw(L.fr, 'front'); composite(L.fr, L.img.data, 0xff302234, 1); L.ctx.putImageData(L.img, 0, 0);
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script></body></html>

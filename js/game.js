@@ -1,0 +1,1052 @@
+// Emberfall Idle — the game: save, idle loop, boss fight, gear, shop, offline progress, hero creation.
+// The scene (hero, monsters, effects) is drawn by js/scene.js with pixelfx, through window.EFX.
+(function () {
+  'use strict';
+  const R = window.EFR, C = window.EFC, SP = window.EFS, FX = window.EFX;
+  const $ = (id) => document.getElementById(id);
+  const SAVE_KEY = 'emberfall.save.v1';
+  const SAVE_VERSION = 2;
+  const STEP_SECONDS = 3;            // one step of a road (fights take their own time)
+  const SHORT_REST_MS = 2 * 60 * 1000, LONG_REST_MS = 16 * 60 * 1000;   // real time (the user's pick)
+  const REST_BELOW = 0.25;           // the hero rests only under 25% HP
+  const BAG_MAX = 40;
+  const OFFLINE_CAP = 8 * 3600;      // seconds
+  const ROUND_SECONDS = 1.6;         // the offline sim's pace per round
+
+  // ---------- zones ----------
+  const ZONES = [
+    { name: 'Ashen Meadows', sky: ['#1d1530', '#3d1f3f', '#7a3040', '#c4583a'], far: '#2e1a34', near: '#3f2238', ground: '#3a2418', top: '#6b4426', enemies: ['slime', 'bat', 'snake', 'mushroom'], boss: 'ogre', bossName: 'Gorrak the Ogre' },
+    { name: 'Cinderwood', sky: ['#140f1c', '#2a1424', '#5a1e1e', '#a8401e'], far: '#22161c', near: '#2e1a16', ground: '#2a1a12', top: '#55301a', enemies: ['goblin', 'mushroom', 'snake', 'wisp'], boss: 'wyrm', bossName: 'The Cinder Wyrm' },
+    { name: 'Bone Crypt', sky: ['#0c0c18', '#16162a', '#22223e', '#3a3a5e'], far: '#1a1a2a', near: '#24243a', ground: '#262632', top: '#46465c', enemies: ['skeleton', 'ghost', 'bat', 'eyeball', 'skull'], boss: 'boneking', bossName: 'The Bone King' },
+    { name: 'Emberpeak', sky: ['#1a0a0a', '#3a1010', '#7a2010', '#e05a1a'], far: '#2a0e0e', near: '#3a1410', ground: '#2e1610', top: '#5a2414', enemies: ['goblin', 'wisp', 'skull', 'eyeball', 'skeleton'], boss: 'wyrm', bossName: 'Emberpeak Wyrm' },
+  ];
+  // names: the 5e book creature, with the zone it lives in (the user's pick)
+  const BOOK_NAMES = {
+    slime: 'Ooze', bat: 'Giant Bat', mushroom: 'Myconid', myconid: 'Myconid', violet: 'Violet Fungus', gasspore: 'Gas Spore', wyvern: 'Wyvern', behir: 'Behir',
+    ochre: 'Ochre Jelly', gelcube: 'Gelatinous Cube', stirge: 'Stirge', batswarm: 'Swarm of Bats', constrictor: 'Giant Constrictor Snake', frog: 'Giant Frog',
+    magmamephit: 'Magma Mephit', icemephit: 'Ice Mephit', specter: 'Specter', banshee: 'Banshee', claw: 'Crawling Claw', gazer: 'Gazer',
+    hobgoblin: 'Hobgoblin', bugbear: 'Bugbear', zombie: 'Zombie', ghoul: 'Ghoul', snake: 'Giant Poisonous Snake', wisp: "Will-o'-Wisp",
+    ghost: 'Ghost', skull: 'Flameskull', eyeball: 'Spectator', goblin: 'Goblin', skeleton: 'Skeleton', mimic: 'Mimic',
+  };
+  const ZONE_WORD = ['Ashen', 'Cinderwood', 'Crypt', 'Emberpeak'];
+  const monName = (type, z) => ZONE_WORD[z] + ' ' + BOOK_NAMES[type];
+  // a zone list names a type; some types come in versions, each its own monster with its own ability
+  // each version equally likely (a tuning choice)
+  const VERSIONS = {
+    mushroom: ['myconid', 'violet', 'gasspore'], slime: ['slime', 'ochre', 'gelcube'], bat: ['bat', 'stirge', 'batswarm'],
+    snake: ['snake', 'constrictor', 'frog'], wisp: ['wisp', 'magmamephit', 'icemephit'], ghost: ['ghost', 'specter', 'banshee'],
+    skull: ['skull', 'claw'], eyeball: ['eyeball', 'gazer'], goblin: ['goblin', 'hobgoblin', 'bugbear'], skeleton: ['skeleton', 'zombie', 'ghoul'],
+  };
+
+  // ---------- state ----------
+  let S = null;            // the save
+  let stats = null;        // R.heroStats(hero)
+  const hero = () => ({ cls: S.cls, race: S.race, sub: S.sub, level: S.level, scores: S.scores, equip: S.equip });
+  const lookSpec = () => {
+    const g = {};
+    for (const sl of R.SLOTS) if (S.equip[sl]) g[sl] = { base: S.equip[sl].base, rarity: S.equip[sl].rarity };
+    const sub = S.race === 'dragonborn' && R.RACES.dragonborn.sub[S.sub];
+    return { race: S.race, sub: S.sub, cls: S.cls, scale: sub ? sub.color : undefined, gear: g };
+  };
+  const recalc = () => { stats = R.heroStats(hero()); if (S.res.hp > stats.maxHp) S.res.hp = stats.maxHp; FX.setHero(lookSpec()); };
+
+  function newSave(name, cls, race, sub, scores) {
+    const s = {
+      v: SAVE_VERSION, name, cls, race, sub, scores, level: 1, xp: 0, pendingAsi: 0, gold: 0,
+      equip: {}, bag: [], maxStage: 1,
+      res: { hp: 1, potions: { healing: 2 }, fightsSinceRest: 0 },
+      settings: { autoPotion: true, autoSell: -1 },
+      shop: { items: [], stage: 0 },
+      stats: { kills: 0, downs: 0, bosses: 0 },
+      lastSeen: Date.now(),
+    };
+    const st = R.startGear(cls, race);
+    for (const slot in st) s.equip[slot] = R.starterItem(slot, st[slot]);
+    return s;
+  }
+  // older saves: no race, four abilities, items without a base
+  function migrate(s) {
+    if (!s || s.v >= SAVE_VERSION) return s;
+    s.race = s.race || 'human'; s.sub = s.sub === undefined ? R.firstSub(s.race) : s.sub;
+    for (const a of R.ABILITIES) if (s.scores[a] === undefined) s.scores[a] = 10;
+    const st = R.CLASSES[s.cls].start;
+    const fix = (it) => {
+      if (!it || it.base) return;
+      if (it.slot === 'weapon') it.base = st.weapon;
+      else if (it.slot === 'armor') it.base = st.armor || 'leather';
+      else if (it.slot === 'helm') it.base = 'helm';
+      else it.base = it.slot;
+    };
+    for (const k in s.equip) fix(s.equip[k]);
+    s.bag.forEach(fix); (s.shop.items || []).forEach(fix);
+    for (const slot in st) if (!s.equip[slot]) s.equip[slot] = R.starterItem(slot, st[slot]);
+    s.v = SAVE_VERSION;
+    return s;
+  }
+  function save() {
+    if (!S) return;
+    S.lastSeen = Date.now();
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { /* storage full or blocked */ }
+  }
+  window.emberfallSave = save;
+  function load() {
+    try { const t = localStorage.getItem(SAVE_KEY); return t ? migrate(JSON.parse(t)) : null; } catch (e) { return null; }
+  }
+
+  // ---------- helpers ----------
+  const fmt = (n) => {
+    n = Math.floor(n);
+    if (n < 10000) return String(n);
+    const u = ['K', 'M', 'B', 'T'];
+    let i = -1; while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+    return n.toFixed(n < 100 ? 1 : 0) + u[i];
+  };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const sign = (n) => (n >= 0 ? '+' : '') + n;
+  function toast(msg) {
+    const t = document.createElement('div'); t.className = 'toast'; t.innerHTML = msg;
+    $('toasts').appendChild(t); setTimeout(() => t.remove(), 2700);
+  }
+  function modal(html, buttons) {
+    $('modalBox').innerHTML = html + '<div class="actions"></div>';
+    const bar = $('modalBox').querySelector('.actions');
+    (buttons || [{ text: 'OK' }]).forEach((b) => {
+      const el = document.createElement('button');
+      el.className = 'btn' + (b.primary ? ' primary' : ''); el.textContent = b.text; el.disabled = !!b.disabled;
+      el.onclick = () => { if (!b.keep) closeModal(); if (b.fn) b.fn(); };
+      bar.appendChild(el);
+    });
+    $('modal').classList.add('on');
+  }
+  const closeModal = () => $('modal').classList.remove('on');
+  const logLines = [];
+  function log(text) {
+    logLines.push(text); if (logLines.length > 3) logLines.shift();
+    $('logline').innerHTML = logLines.map((l) => '<div>' + esc(l) + '</div>').join('');
+  }
+
+  // ---------- monsters ----------
+  // a monster of a type at a stage's strength, in area z; opts.crUp: tougher, opts.reward: XP and gold multiplier
+  function makeMonster(type, z, stage, opts) {
+    opts = opts || {};
+    if (window.EF && window.EF.forceNext) { type = window.EF.forceNext; window.EF.forceNext = null; }
+    const m = R.makeMonster(R.stageCrIndex(stage) + (opts.crUp || 0), { kind: type, xpMult: opts.reward, goldMult: opts.reward });
+    m.type = type; m.tint = z; m.name = monName(type, z);
+    return m;
+  }
+  // the area's boss, at the strength of its last stage
+  function makeBoss(z) {
+    const zone = ZONES[z];
+    const m = R.makeMonster(R.stageCrIndex(z * 5 + 5) + R.BOSS_STEP, { kind: zone.boss, hpMult: R.BOSS_HP, xpMult: 3, goldMult: 5 });
+    m.type = zone.boss; m.tint = 0; m.name = zone.bossName; m.boss = true;
+    return m;
+  }
+
+  // ---------- rewards ----------
+  function gainXp(n) {
+    if (S.level >= R.MAX_LEVEL) { S.xp += n; return; }
+    S.xp += n;
+    const L = R.levelForXp(S.xp);
+    if (L > S.level) {
+      const before = stats.maxHp;
+      for (const a of R.ASI_LEVELS) if (a > S.level && a <= L) S.pendingAsi++;
+      S.level = L; recalc();
+      S.res.hp = Math.min(stats.maxHp, S.res.hp + (stats.maxHp - before));
+      toast('⬆ Level ' + L + '!' + (S.pendingAsi ? ' Ability Score Improvement ready' : ''));
+      FX.levelUp();
+      dirty = true;
+    }
+  }
+  function gainGold(n) { S.gold += Math.round(n * (1 + (stats.gold || 0) / 100)); }
+  // add an item to the bag, or sell it if auto-sell says so or the bag is full; returns 'kept' or 'sold'
+  function addItem(it, quiet) {
+    if (it.rarity <= S.settings.autoSell || S.bag.length >= BAG_MAX) { S.gold += it.value; if (!quiet) toast('Sold ' + rarSpan(it) + ' +' + it.value + 'g'); return 'sold'; }
+    S.bag.push(it); dirty = true;
+    if (!quiet) toast('Found ' + rarSpan(it));
+    return 'kept';
+  }
+  const rarSpan = (it) => '<b style="color:' + R.RARITIES[it.rarity].color + '">' + esc(it.name) + '</b>';
+  const dropItem = (crIndex, boss) => R.makeItem(R.lootRarity(crIndex, boss), null, null, crIndex);
+
+  // ---------- the idle loop: walking a road ----------
+  // phases: road (stepping), walk (a monster closes in), fight, camp (a timed rest), town (waiting for you), hold (a boss or rare waits), down
+  const B = { phase: 'road', t: 0, m: null, f: null, queue: [], gap: 0, heroHpShown: 0, monHpShown: 0, mode: 'idle', zoneShown: -1 };
+  let dirty = true;
+
+  function setPhase(p, text) { B.phase = p; B.t = 0; FX.setPhase(p === 'road' ? 'walk' : p === 'hold' ? 'town' : p, text); }
+  const inFight = () => BF.on || B.phase === 'fight' || B.phase === 'walk';
+  function showZone() { const z = Wd.area(); if (z !== B.zoneShown) { B.zoneShown = z; FX.setZone(ZONES[z], z); } }
+  // where the hero should be now: resting, in town, held by a boss, or on the road
+  function resume() {
+    showZone();
+    if (S.rest) { FX.setMonster(null); setPhase('camp', restText()); return; }
+    if (S.travel.at != null) { enterTown(); return; }
+    if (S.travel.hold) { holdUp(); return; }
+    FX.setMonster(null); setPhase('road');
+  }
+  function enterTown() { FX.setMonster(null); showZone(); setPhase('town', ZONES[S.travel.at].name); dirty = true; }
+  function doStep() {
+    const r = Wd.rollStep(false);
+    showZone(); dirty = true;
+    if (!r) { if (!checkRest()) setPhase('road'); return; }
+    if (r.fight) { B.m = r.fight; B.monHpShown = B.m.hp; FX.setMonster(B.m); setPhase('walk'); }
+    else if (r.hold) holdUp(true);
+    else if (r.arrived) enterTown();
+  }
+  // a boss or rare: it waits until you choose
+  function holdUp(fresh) {
+    const h = S.travel.hold;
+    B.m = h.m; B.monHpShown = h.m.hp; FX.setMonster(h.m); setPhase('hold');
+    if (fresh && !document.hidden) askHold();
+    dirty = true;
+  }
+  function askHold() {
+    const h = S.travel.hold; if (!h || BF.on) return;
+    const m = h.m;
+    modal('<h3>' + (h.kind === 'boss' ? 'Boss: ' : 'Rare: ') + esc(m.name) + '</h3><p>CR ' + m.cr + ', AC ' + m.ac + ', ' + m.hp + ' HP. ' + (h.kind === 'boss' ? 'It blocks the road.' : 'It hasn\'t seen you yet.') + '</p><p class="muted">You have ' + S.res.hp + ' / ' + C.maxHp(stats, S.res) + ' HP.</p>', [
+      { text: 'Avoid it', fn: () => { S.travel.hold = null; Wd.say('You give ' + m.name + ' a wide berth.'); resume(); save(); } },
+      { text: 'Let ' + S.name + ' fight', fn: () => { S.travel.hold = null; B.m = m; B.monHpShown = m.hp; FX.setMonster(m); setPhase('walk'); save(); } },
+      { text: 'Fight it yourself', primary: true, fn: () => { S.travel.hold = null; startHandFight(m, { kind: 'road', onEnd: handFightEnd }); } },
+    ]);
+  }
+  function startFight() {
+    setPhase('fight');
+    B.f = C.newFight(stats, S.res, B.m, { boss: !!B.m.boss });
+    B.heroHpShown = S.res.hp;
+    log((B.f.heroFirst ? 'You act first' : B.m.name + ' acts first') + ' (initiative ' + B.f.heroInit + ' vs ' + B.f.monInit + ').');
+    B.nextSide = B.f.heroFirst ? 'hero' : 'monster';
+  }
+  function nextTurn() {
+    const f = B.f;
+    if (B.nextSide === 'hero') { C.heroTurn(f, C.idleChoice(f, S.settings)); B.nextSide = 'monster'; }
+    else { C.monsterTurn(f); B.nextSide = 'hero'; }
+    B.queue.push(...f.events); f.events.length = 0;
+  }
+  // a win anywhere: XP, gold, a drop (always from bosses and rares), quests
+  function winRewards(m) {
+    const xp = Math.round(m.xp * (1 + (stats.xp || 0) / 100)), g0 = S.gold;
+    S.stats.kills++; if (m.boss) S.stats.bosses++;
+    gainXp(xp); gainGold(m.gold);
+    let it = null, kept = null;
+    if (m.boss || m.rare || Math.random() < R.DROP_CHANCE) { it = dropItem(m.crIndex, !!(m.boss || m.rare)); kept = addItem(it, true); }
+    Wd.onKill(m);
+    Wd.say(m.name + ' defeated: +' + fmt(xp) + ' XP, +' + fmt(S.gold - g0) + ' gold' + (it ? ', ' + it.name + (kept === 'sold' ? ' (sold)' : '') : '') + '.', 'g');
+    if (it && kept === 'kept' && !m.boss && !m.rare) toast('Found ' + rarSpan(it));
+    return { xp, gold: S.gold - g0, it, kept };
+  }
+  function endIdleFight() {
+    const f = B.f, m = B.m;
+    if (f.won) {
+      winRewards(m);
+      FX.label('+' + fmt(m.gold) + 'g', 'monster', '#ffd23a');
+      if (f.heroDown) { goDown('The burst drops you to 0 hit points.'); return; }
+      B.m = null;
+      if (!checkRest()) setPhase('road');
+    } else goDown('You drop to 0 hit points.');
+    dirty = true;
+  }
+  function goDown(why) {
+    S.stats.downs++; S.travel.hold = null;
+    setPhase('down'); log(why + ' Someone drags you to a campfire.');
+    Wd.say(why + ' You wake by a stranger\'s campfire and must make camp.', 'r');
+    dirty = true;
+  }
+  function handFightEnd(won, fled, m) {
+    if (won) {
+      const r = winRewards(m);
+      modal('<h3>Victory!</h3><p>' + esc(m.name) + ' is defeated.</p><p>+' + fmt(r.xp) + ' XP · +' + fmt(r.gold) + ' gold</p>' + (r.it ? '<p>Loot: ' + rarSpan(r.it) + (r.kept === 'sold' ? ' (bag full, sold)' : '') + '</p>' : ''), [{ text: 'Onward', primary: true }]);
+      if (!checkRest()) resume();
+    } else if (fled) { Wd.say('You slip away from ' + m.name + '.'); resume(); }
+    else goDown(m.name + ' drops you to 0 hit points.');
+  }
+
+  // ---------- rests: under 25% HP a short rest (2 min, spends hit dice); still under 25%, a long rest at camp (16 min) ----------
+  const below = () => S.res.hp < C.maxHp(stats, S.res) * REST_BELOW;
+  function checkRest() {
+    if (S.rest || !below()) return false;
+    startRest(C.hitDice(S.res, stats) > 0 ? 'short' : 'long');
+    return true;
+  }
+  function startRest(kind, at, sim) {
+    S.rest = { kind, until: (at || Date.now()) + (kind === 'short' ? SHORT_REST_MS : LONG_REST_MS) };
+    if (sim) return;
+    Wd.say(kind === 'short' ? 'Wounded, you sit down by the road to bind your wounds (short rest, 2 minutes).' : S.travel.at != null ? 'You take a room at the inn (long rest, 16 minutes).' : 'You make camp (long rest, 16 minutes).', 'h');
+    B.m = null; FX.setMonster(null); setPhase('camp', restText()); save(); dirty = true;
+  }
+  function finishRest(sim) {
+    const r = S.rest; S.rest = null;
+    if (r.kind === 'short') {
+      const rolls = C.shortRest(S.res, stats);
+      if (!sim) Wd.say('Short rest over: ' + (rolls.length ? 'hit dice [' + rolls.join(', ') + '] +CON each' : 'no hit dice left') + ', now ' + S.res.hp + ' HP.', 'g');
+      if (below()) { startRest('long', r.until, sim); return; }
+    } else {
+      C.longRest(S.res, stats);
+      if (!sim) Wd.say('Long rest over: hit points, spells and abilities restored.', 'g');
+    }
+    if (!sim) { B.heroHpShown = S.res.hp; resume(); save(); }
+  }
+  const clock = (ms) => { const sec = Math.max(0, Math.ceil(ms / 1000)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
+  function restText() { if (!S.rest) return ''; return (S.rest.kind === 'short' ? 'Short rest ' : S.travel.at != null ? 'At the inn ' : 'Camp ') + clock(S.rest.until - Date.now()); }
+  function restInfo() { return S.rest ? { kind: S.rest.kind, text: restText() + ' left' + (S.rest.kind === 'short' ? ' (then hit dice heal you)' : ' (then everything is restored)') } : null; }
+  function camp() { if (S.rest || inFight() || S.travel.hold) return; startRest('long'); }
+  function breakCamp() { if (!S.rest) return; S.rest = null; Wd.say('You get up and move on, unrested.'); resume(); save(); }
+  let restSec = -1;
+  function tickRest() {
+    const left = S.rest.until - Date.now();
+    if (left <= 0) { finishRest(); return; }
+    const sec = Math.ceil(left / 1000);
+    if (sec !== restSec) { restSec = sec; FX.phaseText(restText()); if (tab === 'map') dirty = true; }
+  }
+
+  // ---------- what an event does on screen, and its log line ----------
+  function attackLine(e) {
+    const r = e.res, heroSide = e.who === 'hero';
+    const rolls = r.d20.rolls.length > 1 ? 'd20 [' + r.d20.rolls.join(', ') + '] → ' + r.natural : 'd20 ' + r.natural;
+    let line = (heroSide ? (e.label || 'Attack') : (B.m ? B.m.name + (B.m.attackName ? ' (' + B.m.attackName + ')' : '') : 'Monster')) + ': ' + rolls + ' ' + sign(r.total - r.natural) + ' = ' + r.total + ' vs AC ' + e.ac;
+    if (r.shielded) return line + ', Shield turns it into a miss';
+    if (!r.hit) return line + (r.natural === 1 ? ', natural 1, miss' : ', miss');
+    line += (r.crit ? ', CRIT! ' : ', hit. ') + r.dmgText + ' = ' + r.dmg + (r.sneak ? ' (Sneak Attack)' : '');
+    if (heroSide && e.took && e.took.note) line += ' (' + e.took.note + ') → ' + e.took.n;
+    if (!heroSide && r.notes && r.notes.length) line += ', ' + r.notes.join(', ') + ' → ' + r.taken;
+    return line;
+  }
+  // play one event; done() runs when its animation has landed
+  function playEvent(e, done) {
+    const heroSide = e.who === 'hero';
+    done = done || (() => {});
+    if (e.t === 'attack') {
+      const r = e.res;
+      FX.die(r.natural, heroSide ? 'hero' : 'monster', r.natural === 20 || (r.crit && r.hit), r.natural === 1);
+      if (heroSide) {
+        const dmg = e.took ? e.took.n : r.dmg;
+        FX.heroStrike({ fx: e.fx || 'melee', hit: r.hit, crit: r.crit, dmg, dmgType: e.dmgType || (stats.weapon && stats.weapon.type), note: e.took && e.took.note }, () => {
+          if (r.hit) B.monHpShown = Math.max(0, B.monHpShown - dmg);
+          done();
+        });
+      } else {
+        FX.monStrike({ hit: r.hit, crit: r.crit, dmg: r.taken, dmgType: e.dmgType, shielded: r.shielded }, () => {
+          if (r.hit) B.heroHpShown = Math.max(0, B.heroHpShown - r.taken);
+          done();
+        });
+      }
+    } else if (e.t === 'special') {
+      FX.label(e.label, 'monster', '#ff8a5a');
+      FX.monStrike({ special: true, kind: e.kind, stun: e.stun, hit: e.hit !== false, dmg: e.dmg, dmgType: e.dmgType }, () => { B.heroHpShown = Math.max(0, B.heroHpShown - e.dmg); done(); });
+    } else if (e.t === 'heal') {
+      B.heroHpShown = Math.min(C.maxHp(stats, S.res), B.heroHpShown + e.amt);
+      FX.heal(e.amt, e.fx === 'potion');
+      setTimeout(done, 500);
+    } else if (e.t === 'buff') {
+      FX.label(e.label, 'hero');
+      if (e.fx === 'rage') FX.rage(true);
+      setTimeout(done, 350);
+    } else if (e.t === 'spell') {
+      if (e.fx === 'shield') { FX.shieldUp(); FX.label('Shield', 'hero', '#8ad0ff'); setTimeout(done, 300); return; }
+      if (!e.fx) { FX.label(e.label, 'hero', '#ffb347'); setTimeout(done, 300); return; }  // Scorching Ray: its rays follow
+      FX.label(e.label, 'hero', '#ffb347');
+      const darts = e.rolls ? e.rolls.length : 3;
+      FX.heroStrike({ fx: e.fx, hit: e.dmg > 0, crit: false, dmg: e.dmg, dmgType: e.dmgType || 'fire', darts }, () => { B.monHpShown = Math.max(0, B.monHpShown - e.dmg); done(); });
+    } else if (e.t === 'kill') {
+      FX.kill(B.m && B.m.gold);
+      setTimeout(done, 700);
+    } else if (e.t === 'note' && e.kind === 'stunned') {
+      FX.label(e.text.split(':')[0], 'hero', '#c8a0ff'); setTimeout(done, 600);
+    } else if (e.t === 'note' && e.kind === 'paralyzed') {
+      FX.label('Paralyzed', 'hero', '#c8a0ff'); FX.status('paralyzed'); setTimeout(done, 400);
+    } else if (e.t === 'note' && e.kind === 'free') {
+      FX.label('Free!', 'hero', '#8aff8a'); FX.status('free'); setTimeout(done, 400);
+    } else if (e.t === 'note' && (e.kind === 'split' || e.kind === 'revive' || e.kind === 'fortitude')) {
+      B.monHpShown = e.hp;
+      if (e.kind === 'revive') B.m.maxHpShown = e.hp;
+      FX.label(e.kind === 'split' ? 'Splits!' : e.kind === 'revive' ? 'The other half!' : 'Undead Fortitude!', 'monster', '#ffcf6b');
+      FX.monsterEvent(e.kind); setTimeout(done, 600);
+    } else if (e.t === 'down') {
+      B.heroHpShown = 0; setTimeout(done, 300);
+    } else setTimeout(done, 200);
+  }
+  function eventText(e) {
+    if (e.t === 'attack') {
+      if (e.who === 'hero' && e.res.hit) {
+        const r = e.res;
+        let t = attackLine(e).replace(r.dmgText + ' = ' + r.dmg, r.dmgText + ' [' + r.dmgRolls.join(', ') + '] = ' + r.dmg);
+        return t + '.';
+      }
+      return attackLine(e) + '.';
+    }
+    if (e.t === 'kill') return B.m.name + ' falls!';
+    if (e.t === 'down') return 'You drop to 0 hit points.';
+    return e.text + (e.rolls && e.t !== 'spell' ? ' [' + e.rolls.join(', ') + ']' : '');
+  }
+
+  let playing = false;
+  function tickIdle(dt) {
+    B.t += dt;
+    if (S.rest && !inFight()) { if (B.phase !== 'camp') setPhase('camp', restText()); tickRest(); return; }
+    if (B.phase === 'road') {
+      if (S.travel.at != null) { enterTown(); return; }
+      if (S.travel.hold) { holdUp(); return; }
+      if (B.t >= STEP_SECONDS) doStep();
+    } else if (B.phase === 'walk') {
+      if (B.t >= 1.0) startFight();
+    } else if (B.phase === 'fight') {
+      if (playing) return;
+      B.gap -= dt;
+      if (B.gap > 0) return;
+      if (B.queue.length) {
+        const e = B.queue.shift();
+        if (e.t === 'attack' || e.text) log(e.t === 'attack' ? attackLine(e) : e.text);
+        if (e.t === 'kill') log(B.m.name + ' is defeated!');
+        playing = true;
+        playEvent(e, () => { playing = false; B.gap = e.t === 'attack' ? 0.22 : 0.12; });
+      } else if (B.f.over) {
+        B.heroHpShown = S.res.hp; endIdleFight();
+      } else nextTurn();
+    } else if (B.phase === 'down') {
+      if (B.t >= 3) { S.res.hp = Math.max(S.res.hp, 1); B.heroHpShown = S.res.hp; startRest('long'); }
+    }
+  }
+
+  // ---------- boss fight (turn-based, you choose) ----------
+  const BF = { on: false, f: null, busy: false, bonus: null, reckless: false, autoShield: true, ctx: null };
+  // a fight where you choose each turn: a boss or rare you chose to face (ctx.onEnd(won, fled, monster))
+  function startHandFight(m, ctx) {
+    BF.on = true; BF.ctx = ctx; B.mode = 'boss';
+    B.m = m; B.monHpShown = B.m.hp; B.heroHpShown = S.res.hp; B.queue = [];
+    FX.setMonster(B.m); setPhase('fight');
+    BF.f = C.newFight(stats, S.res, B.m, { boss: !!B.m.boss });
+    BF.bonus = null; BF.reckless = false; BF.busy = true;
+    $('idleui').style.display = 'none'; $('bossui').classList.add('on');
+    $('bosslog').innerHTML = '';
+    const sp = B.m.special ? ' Special: ' + B.m.special.name + ' (' + B.m.special.save.toUpperCase() + ' save DC ' + B.m.dc + ').' : '';
+    blog('h', B.m.name + ' — CR ' + B.m.cr + ', AC ' + B.m.ac + ', ' + B.m.hp + ' HP, ' + B.m.attacks + ' attack' + (B.m.attacks > 1 ? 's' : '') + ' of ' + R.diceText(B.m.dice, B.m.dmgBonus) + ' ' + B.m.dmgType + ' (+' + B.m.toHit + ' to hit).' + sp);
+    const notes = [];
+    if (B.m.resist.length) notes.push('resists ' + B.m.resist.join(', '));
+    if (B.m.vuln.length) notes.push('vulnerable to ' + B.m.vuln.join(', '));
+    if (B.m.immune.length) notes.push('immune to ' + B.m.immune.join(', '));
+    if (notes.length) blog('', 'It ' + notes.join('; ') + '.');
+    blog('', 'Initiative: you ' + BF.f.heroInit + ', ' + B.m.name + ' ' + BF.f.monInit + '. ' + (BF.f.heroFirst ? 'You go first.' : 'It goes first.'));
+    setTimeout(() => {
+      if (BF.f.heroFirst) { BF.busy = false; renderBossActions(); }
+      else { renderBossActions(); bossMonsterTurn(); }
+    }, 1000);
+  }
+  function blog(cls, text) {
+    const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = text;
+    const box = $('bosslog'); box.appendChild(d); box.scrollTop = box.scrollHeight;
+  }
+  // play queued boss events one by one (each waits for its animation), then call done
+  function playBossEvents(done) {
+    const q = BF.f.events.splice(0);
+    const step = () => {
+      if (!q.length) { done(); return; }
+      const e = q.shift();
+      blog(e.who === 'monster' ? 'm' : e.t === 'heal' ? 'g' : '', eventText(e));
+      playEvent(e, () => setTimeout(step, 250));
+    };
+    step();
+  }
+  function bossAct(action, extra) {
+    if (BF.busy || !BF.on) return;
+    BF.busy = true; renderBossActions();
+    const choice = Object.assign({ action, bonus: BF.bonus, reckless: BF.reckless }, extra || {});
+    BF.bonus = null;
+    C.heroTurn(BF.f, choice);
+    playBossEvents(() => {
+      B.heroHpShown = S.res.hp; B.monHpShown = B.m.hp;
+      if (BF.f.over) return bossEnd();
+      bossMonsterTurn();
+    });
+  }
+  function bossMonsterTurn() {
+    $('turnline').textContent = B.m.name + "'s turn";
+    C.monsterTurn(BF.f, { autoShield: BF.autoShield });
+    playBossEvents(() => {
+      B.heroHpShown = S.res.hp; B.monHpShown = B.m.hp;
+      if (BF.f.over) return bossEnd();
+      BF.busy = false; renderBossActions();
+    });
+  }
+  function bossFlee() {
+    if (BF.busy) return;
+    modal('<h3>Flee the fight?</h3><p class="muted">' + (BF.ctx && BF.ctx.kind === 'map' ? 'It stays where it is; you can come back.' : 'You get away; it does not follow.') + '</p>', [
+      { text: 'Stay' }, { text: 'Flee', primary: true, fn: () => { BF.f.over = true; BF.f.won = false; bossEnd(true); } }]);
+  }
+  function bossEnd(fled) {
+    const won = BF.f.won && !BF.f.heroDown, m = B.m, ctx = BF.ctx;
+    setTimeout(() => {
+      BF.on = false; BF.ctx = null; B.mode = 'idle';
+      $('bossui').classList.remove('on'); $('idleui').style.display = 'flex';
+      recalc(); B.heroHpShown = S.res.hp; FX.setMonster(null); B.m = null;
+      ctx.onEnd(won, !!fled, m); dirty = true; save();
+    }, fled ? 0 : 900);
+  }
+  function renderBossActions() {
+    const s = stats, res = S.res, f = BF.f, box = $('bossactions');
+    if (!BF.on) return;
+    $('turnline').textContent = BF.busy ? '…' : 'Your turn — round ' + f.round;
+    const btns = [];
+    const add = (label, sub, fn, opts) => btns.push({ label, sub, fn, ...(opts || {}) });
+    if (s.cls === 'wizard') {
+      const best = s.cantrips.slice().sort((a, b) => R.monsterTakes(B.m, 100, b.type, true).n * (b.die + 1) - R.monsterTakes(B.m, 100, a.type, true).n * (a.die + 1))[0];
+      add(best.name, s.dice[0][0] + 'd' + best.die + (s.dmgBonus ? '+' + s.dmgBonus : '') + ' ' + best.type, () => bossAct('attack'));
+      add('Magic Missile', 'slot 1+ · never misses', () => bossAct('magicMissile'), { disabled: !C.hasSlot(res, 1) });
+      add('Scorching Ray', 'slot 2+ · 3 rays 2d6', () => bossAct('scorchingRay'), { disabled: !C.hasSlot(res, 2) });
+      add('Fireball', 'slot 3+ · 8d6, DEX save', () => bossAct('fireball'), { disabled: !C.hasSlot(res, 3) });
+      add('Auto Shield', BF.autoShield ? 'ON: +5 AC reaction' : 'OFF', () => { BF.autoShield = !BF.autoShield; renderBossActions(); }, { sel: BF.autoShield, free: true });
+    } else {
+      const n = s.attacks > 1 ? s.attacks + ' attacks' : '1 attack';
+      add(s.cls === 'rogue' ? 'Steady Aim + Attack' : 'Attack', n + ', ' + R.diceText(s.dice, s.dmgBonus + (f.raging ? s.rageDmg : 0)) + (s.cls === 'rogue' && s.sneakDice ? ' +' + s.sneakDice + 'd6 sneak' : ''), () => bossAct('attack'));
+      if (s.cantrip) add('Fire Bolt', R.diceText(s.cantrip.dice, 0) + ' fire (High Elf)', () => bossAct('cantrip'));
+    }
+    if (s.breath) add('Breath Weapon', res.breath ? R.diceText(s.breath.dice, 0) + ' ' + s.breath.dmg + ', ' + s.breath.save.toUpperCase() + ' save DC ' + s.breath.dc : 'used (short rest)', () => bossAct('breath'), { disabled: !res.breath });
+    if (s.cls === 'fighter') {
+      add('Second Wind', res.secondWind ? 'bonus: 1d10+' + s.level + ' HP' : 'used', () => { BF.bonus = BF.bonus === 'secondWind' ? null : 'secondWind'; renderBossActions(); }, { disabled: !res.secondWind, sel: BF.bonus === 'secondWind', free: true });
+      if (s.actionSurge) add('Action Surge', res.actionSurge ? 'attack twice this turn' : 'used', () => bossAct('surgeAttack'), { disabled: !res.actionSurge });
+    }
+    if (s.cls === 'barbarian') {
+      add(f.raging ? 'Raging' : 'Rage', f.raging ? '+' + s.rageDmg + ' dmg, half physical damage taken' : 'bonus · ' + res.rage + ' left', () => { BF.bonus = BF.bonus === 'rage' ? null : 'rage'; renderBossActions(); }, { disabled: f.raging || !res.rage, sel: BF.bonus === 'rage' || f.raging, free: true });
+      if (s.reckless) add('Reckless', BF.reckless ? 'ON: you and it get advantage' : 'OFF', () => { BF.reckless = !BF.reckless; renderBossActions(); }, { sel: BF.reckless, free: true });
+    }
+    for (const p of R.POTIONS) {
+      const n = res.potions[p.key] || 0;
+      if (n > 0) add(p.name.replace('Potion of ', ''), '×' + n + ' · ' + R.diceText(p.dice, p.bonus) + ' HP', () => bossAct('potion', { potion: p.key }));
+    }
+    add('Dodge', 'its attacks get disadvantage', () => bossAct('dodge'));
+    add('Flee', 'leave the fight', bossFlee);
+    box.innerHTML = '';
+    for (const b of btns) {
+      const el = document.createElement('button');
+      el.className = 'btn' + (b.sel ? ' sel' : '');
+      el.innerHTML = esc(b.label) + '<small>' + esc(b.sub) + '</small>';
+      el.disabled = !!b.disabled || BF.busy;
+      el.onclick = b.fn;
+      box.appendChild(el);
+    }
+    if (s.cls === 'wizard') { const sl = S.res.slots.map((n, i) => (i + 1) + ':' + n).join(' '); $('turnline').textContent += sl ? '  ·  slots ' + sl : ''; }
+  }
+
+  // ---------- scene ----------
+  FX.init($('scene'));
+  function draw(dt) {
+    FX.draw(dt, { heroHp: B.heroHpShown, heroMax: C.maxHp(stats, S.res), monHp: B.monHpShown, monMax: B.m ? B.m.maxHp : 1, monName: B.m ? B.m.name : '' });
+  }
+
+  // ---------- HUD + panels ----------
+  let lastHud = '';
+  function hud() {
+    const L = S.level;
+    const next = L < R.MAX_LEVEL ? R.XP_LEVEL[L] : null, prev = R.XP_LEVEL[L - 1];
+    const pct = next ? (S.xp - prev) / (next - prev) : 1;
+    const t = S.travel, where = S.rest ? restText() : t.at != null ? 'In town' : 'Road · step ' + t.step + ' / ' + t.len;
+    const key = [S.name, L, S.xp, S.gold, where, !!t.hold, C.hitDice(S.res, stats), Math.round(B.heroHpShown), stats.maxHp, stats.ac, S.res.rage, S.res.secondWind, S.res.actionSurge, S.res.breath, S.res.rebuke, (S.res.slots || []).join(), S.pendingAsi, B.mode, JSON.stringify(S.res.potions), S.quests && S.quests.log.map((q) => q.done ? 1 : 0).join()].join('|');
+    if (key === lastHud) return;
+    lastHud = key;
+    $('hName').textContent = S.name;
+    $('hCls').textContent = R.raceLabel(S.race, S.sub) + ' ' + R.CLASSES[S.cls].name + ' · Level ' + L + (S.pendingAsi ? ' · ★' : '');
+    $('xpBar').firstChild.style.width = Math.min(100, pct * 100) + '%';
+    $('xpBar').lastChild.textContent = next ? fmt(S.xp) + ' / ' + fmt(next) + ' XP' : 'MAX LEVEL';
+    $('goldN').textContent = fmt(S.gold);
+    $('zoneName').textContent = ZONES[Wd.area()].name;
+    $('stageN').textContent = where;
+    const hp = Math.max(0, Math.round(B.heroHpShown));
+    const mx = C.maxHp(stats, S.res);
+    $('hpBar').firstChild.style.width = (hp / Math.max(1, mx) * 100) + '%';
+    $('hpBar').lastChild.textContent = hp + ' / ' + mx + (mx < stats.maxHp ? ' (drained)' : '') + ' HP · AC ' + stats.ac;
+    const chips = [];
+    const s = stats, res = S.res;
+    if (s.cls === 'fighter') { chips.push(['Second Wind', res.secondWind]); if (s.actionSurge) chips.push(['Surge', res.actionSurge]); }
+    if (s.cls === 'barbarian') chips.push(['Rage ' + (s.rageUses > 50 ? '∞' : res.rage + '/' + s.rageUses), res.rage]);
+    if (s.cls === 'wizard') chips.push(['Slots ' + (res.slots || []).join('/'), (res.slots || []).some((n) => n > 0)]);
+    if (s.breath) chips.push(['Breath', res.breath]);
+    if (s.rebuke) chips.push(['Rebuke', res.rebuke]);
+    if (s.traits.relentless) chips.push(['Relentless', res.relentless]);
+    chips.push(['HD ' + C.hitDice(res, s) + '/' + s.level, C.hitDice(res, s) > 0]);
+    const pots = R.POTIONS.reduce((a, p) => a + (res.potions[p.key] || 0), 0);
+    chips.push(['🧪 ' + pots, pots > 0]);
+    $('chips').innerHTML = chips.map(([t, on]) => '<span class="chip' + (on ? ' on' : '') + '">' + esc(t) + '</span>').join('');
+    const bb = $('bossbtn');
+    bb.style.display = t.hold ? '' : 'none';
+    bb.classList.toggle('ready', !!t.hold);
+    if (t.hold) bb.textContent = '⚔ ' + t.hold.m.name.toUpperCase() + ': CHOOSE';
+    document.querySelector('[data-tab=hero]').innerHTML = 'Hero' + (S.pendingAsi ? '<span class="dot"></span>' : '');
+    document.querySelector('[data-tab=quests]').innerHTML = 'Quests' + (S.quests && S.quests.log.some((q) => q.done && !q.claimed) ? '<span class="dot"></span>' : '');
+  }
+
+  let tab = 'hero', lastPanel = '';
+  function renderPanel() {
+    dirty = false;
+    const p = $('panel');
+    const html = tab === 'hero' ? heroPanel() : tab === 'gear' ? gearPanel() : tab === 'map' ? Wd.panelMap() : tab === 'shop' ? shopPanel() : tab === 'quests' ? Wd.panelQuests() : menuPanel();
+    if (html === lastPanel) return;
+    lastPanel = html;
+    p.innerHTML = html;
+    bindPanel();
+    if (tab === 'quests') Wd.bindQuests(p);
+    if (tab === 'map') Wd.bindMap(p);
+  }
+  const avgTurn = (s) => {
+    let per = R.avgDice(s.dice, s.dmgBonus) + (s.fireDice ? s.fireDice * 3.5 : 0);
+    let t = per * s.attacks;
+    if (s.cls === 'rogue') t += (s.sneakDice || 0) * 3.5;
+    return Math.round(t * 10) / 10;
+  };
+  function traitList(s) {
+    const t = s.traits, out = [];
+    if (t.resist.length) out.push('Resist ' + t.resist.join(', '));
+    if (t.lucky) out.push('Lucky');
+    if (t.poisonRes) out.push('Poison saves with advantage');
+    if (t.hpPerLevel) out.push('Dwarven Toughness');
+    if (t.cunning) out.push('Gnome Cunning');
+    if (t.relentless) out.push('Relentless Endurance');
+    if (t.savage) out.push('Savage Attacks');
+    if (s.cantrip) out.push('Fire Bolt cantrip');
+    if (s.breath) out.push('Breath Weapon ' + R.diceText(s.breath.dice, 0) + ' ' + s.breath.dmg + ' (' + s.breath.save.toUpperCase() + ' DC ' + s.breath.dc + ')');
+    if (t.rebuke) out.push(s.rebuke ? 'Hellish Rebuke 3d10 (DC ' + s.rebuke.dc + ')' : 'Hellish Rebuke at level 3');
+    if (R.RACES[s.race].size === 'small') out.push('Small: heavy weapons at disadvantage');
+    return out.join(' · ') || 'none';
+  }
+  function heroPanel() {
+    const s = stats;
+    let h = '';
+    if (S.pendingAsi) h += asiBlock();
+    h += '<div class="scores">' + R.ABILITIES.map((a) => {
+      const base = S.scores[a], tot = s.scores[a], m = s.mods[a];
+      return '<div class="score"><small>' + R.ABILITY_NAMES[a] + (s.saves.indexOf(a) >= 0 ? ' ●' : '') + '</small><b>' + tot + '</b><small>' + sign(m) + (tot !== base ? ' · base ' + base : '') + '</small></div>';
+    }).join('') + '</div>';
+    const w = s.weapon;
+    const rows = [
+      ['Race', R.raceLabel(S.race, S.sub)],
+      ['Hit points', s.maxHp + ' (d' + s.hd + ' hit die)'], ['Armor Class', s.ac + ' · ' + s.armorName + (s.shield ? ' + shield' : '')], ['Proficiency', sign(s.prof)],
+      [s.cls === 'wizard' ? 'Cantrips' : w.name, sign(s.toHit) + ' to hit, ' + R.diceText(s.dice.concat(s.fireDice ? [[s.fireDice, 6]] : []), s.dmgBonus) + (s.attacks > 1 ? ' × ' + s.attacks : '') + (s.cls === 'wizard' ? ' (Fire Bolt d10 / Ray of Frost d8)' : ' ' + w.type)],
+      ['Average damage / turn', avgTurn(s) + (s.cls === 'rogue' && s.sneakDice ? ' (incl. ' + s.sneakDice + 'd6 Sneak Attack)' : '')],
+    ];
+    if (s.cls !== 'wizard' && !w.proficient) rows.push(['', '<span style="color:var(--bad)">Not proficient with ' + w.name + ': no proficiency bonus to hit</span>']);
+    if (s.heavyDisadv) rows.push(['', '<span style="color:var(--bad)">Heavy weapon: disadvantage for a small hero</span>']);
+    if (s.cls === 'rogue' && !s.sneakDice) rows.push(['', '<span style="color:var(--bad)">Sneak Attack needs a finesse weapon</span>']);
+    if (s.cls === 'fighter') rows.push(['Critical hit on', s.critMin < 20 ? s.critMin + '-20' : '20'], ['Features', (s.dueling ? 'Dueling, ' : '') + 'Second Wind' + (s.actionSurge ? ', Action Surge ×' + s.actionSurge : '') + (s.attacks > 1 ? ', Extra Attack' : '')]);
+    if (s.cls === 'rogue') rows.push(['Features', 'Steady Aim (advantage)' + (s.sneakDice ? ', Sneak Attack ' + s.sneakDice + 'd6' : '') + (s.uncannyDodge ? ', Uncanny Dodge' : '')]);
+    if (s.cls === 'wizard') rows.push(['Spell save DC', s.spellDC], ['Spell slots', s.slots.map((n, i) => (i + 1) + (['st', 'nd', 'rd'][i] || 'th') + ': ' + n).join(', ')]);
+    if (s.cls === 'barbarian') rows.push(['Rage', (s.rageUses > 50 ? 'unlimited' : s.rageUses + ' per long rest') + ', +' + s.rageDmg + ' damage'], ['Features', (s.reckless ? 'Reckless Attack, ' : '') + (s.attacks > 1 ? 'Extra Attack, ' : '') + (s.brutal ? 'Brutal Critical +' + s.brutal + ' die' : 'Unarmored Defense')]);
+    rows.push(['Race traits', traitList(s)]);
+    if (s.gold) rows.push(['Gold bonus', '+' + s.gold + '%']);
+    if (s.xp) rows.push(['XP bonus', '+' + s.xp + '%']);
+    rows.push(['Monsters here', 'CR ' + R.CR[R.stageCrIndex(Wd.area() * 5 + 1)][0] + ' · boss CR ' + R.CR[Math.min(R.CR.length - 1, R.stageCrIndex(Wd.area() * 5 + 5) + R.BOSS_STEP)][0]]);
+    h += rows.map(([a, b]) => '<div class="row"><span class="muted">' + a + '</span><span style="text-align:right">' + b + '</span></div>').join('');
+    h += '<p class="muted">● = saving throw proficiency</p>';
+    return h;
+  }
+  // Ability Score Improvement: +2 to one score or +1 to two, max 20 (5e)
+  let asiPick = {};
+  function asiBlock() {
+    const used = Object.values(asiPick).reduce((a, b) => a + b, 0);
+    let h = '<h3>★ Ability Score Improvement' + (S.pendingAsi > 1 ? ' (' + S.pendingAsi + ')' : '') + '</h3><p class="muted">Add +2 to one score, or +1 to two. A score can\'t go above 20.</p><div class="scores">';
+    for (const a of R.ABILITIES) {
+      const cur = S.scores[a] + (asiPick[a] || 0);
+      h += '<div class="score' + (asiPick[a] ? ' sel' : '') + '"><small>' + R.ABILITY_NAMES[a] + '</small><b>' + cur + '</b>' +
+        '<button class="btn small" data-asi="' + a + '"' + (used >= 2 || cur >= R.ABILITY_CAP ? ' disabled' : '') + '>+1</button></div>';
+    }
+    h += '</div><div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn small" data-asireset>Reset</button><button class="btn small primary" data-asiok' + (used === 2 || (used === 1 && R.ABILITIES.every((a) => S.scores[a] + (asiPick[a] || 0) >= R.ABILITY_CAP || asiPick[a])) ? '' : ' disabled') + '>Confirm</button></div>';
+    return h;
+  }
+
+  function itemIcon(it, slot) {
+    slot = it ? it.slot : slot;
+    if (slot === 'weapon') return FX.weaponIcon(it ? it.base : 'longsword', it ? it.rarity : 0, 32);
+    if (slot === 'offhand') return FX.weaponIcon('shield', it ? it.rarity : 0, 32);
+    return SP.url('i_' + slot, 4);
+  }
+  function cellHtml(it, attrs, label) {
+    if (!it) return '<div class="cell empty" ' + (attrs || '') + '><img src="' + itemIcon(null, label) + '" alt=""><span class="lbl">' + R.SLOT_NAMES[label] + '</span></div>';
+    const up = isUpgrade(it) ? '<span class="up">▲</span>' : '', bad = R.canUse(S.cls, it) ? '<span class="up" style="color:var(--bad)">✕</span>' : '';
+    return '<div class="cell" style="border-color:' + R.RARITIES[it.rarity].color + '" ' + (attrs || '') + '><img src="' + itemIcon(it) + '" alt="">' + (bad || up) + '</div>';
+  }
+  // the hero's numbers if this item were worn instead of what is in its slot
+  function withItem(it) {
+    const eq = Object.assign({}, S.equip); eq[it.slot] = it;
+    return R.heroStats({ cls: S.cls, race: S.race, sub: S.sub, level: S.level, scores: S.scores, equip: eq });
+  }
+  function compareKeys(a, b) {
+    return [['AC', a.ac, b.ac], ['To hit', a.toHit, b.toHit], ['Dmg/turn', avgTurn(a), avgTurn(b)], ['Max HP', a.maxHp, b.maxHp]]
+      .concat(a.cls === 'wizard' ? [['Spell DC', a.spellDC, b.spellDC]] : []);
+  }
+  function isUpgrade(it) {
+    if (S.equip[it.slot] === it || R.canUse(S.cls, it)) return false;
+    const now = stats, then = withItem(it);
+    const c = compareKeys(now, then);
+    return c.some(([, x, y]) => y > x) && c.every(([, x, y]) => y >= x);
+  }
+  function baseText(it) {
+    if (it.slot === 'weapon') {
+      const w = R.WEAPONS[it.base]; if (!w) return '';
+      const p = [];
+      if (R.wHas(w, 'f')) p.push('finesse'); if (R.wHas(w, 'l')) p.push('light'); if (R.wHas(w, 'h')) p.push('heavy'); if (R.wHas(w, '2')) p.push('two-handed');
+      if (w.vd) p.push('versatile (1d' + w.vd[1] + ' two-handed)');
+      return w.name + ': 1d' + w.dice[1] + (w.dice[0] > 1 ? ' ×' + w.dice[0] : '').replace('1d6 ×2', '2d6') + ' ' + w.type + (p.length ? ', ' + p.join(', ') : '') + ' · ' + w.cat;
+    }
+    if (it.slot === 'armor') { const a = R.ARMOR[it.base]; return a ? a.name + ': ' + a.kind + ', AC ' + a.base + (a.kind === 'light' ? ' + DEX' : a.kind === 'medium' ? ' + DEX (max 2)' : '') : ''; }
+    if (it.slot === 'offhand') return 'Shield: +2 AC (not with a two-handed weapon)';
+    if (it.slot === 'helm') return R.HELMS[it.base] || '';
+    return '';
+  }
+  function propsText(it) {
+    const keys = Object.keys(it.props);
+    const b = baseText(it);
+    const p = keys.length ? keys.map((k) => R.PROP_TEXT[k](it.props[k])).join('<br>') : '<span class="muted">No magic</span>';
+    return (b ? '<span class="muted">' + esc(b) + '</span><br>' : '') + p;
+  }
+  function gearPanel() {
+    let h = (inFight() ? '<p class="lock">⚔ In a fight: gear is locked until it ends.</p>' : '') + '<h3>Equipped</h3><div class="slots">' + R.SLOTS.map((sl) => cellHtml(S.equip[sl], 'data-eq="' + sl + '"', sl)).join('') + '</div>';
+    h += '<div style="display:flex;justify-content:space-between;align-items:center"><h3>Bag ' + S.bag.length + '/' + BAG_MAX + '</h3>' +
+      '<button class="btn small" data-sellall>Sell all Common</button></div>';
+    const sorted = S.bag.map((it, i) => [it, i]).sort((a, b) => b[0].rarity - a[0].rarity);
+    h += '<div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">Empty. Monsters drop gear now and then.</p>') + '</div>';
+    h += '<p class="muted">▲ = better on every number shown, worse on none. ✕ = your class can\'t use it.</p>';
+    return h;
+  }
+  function itemModal(it, from, idx) {
+    const eq = S.equip[it.slot];
+    let h = '<h3 style="color:' + R.RARITIES[it.rarity].color + '">' + esc(it.name) + '</h3><p class="muted">' + R.RARITIES[it.rarity].name + ' ' + R.SLOT_NAMES[it.slot] + ' · sells for ' + it.value + 'g</p><p>' + propsText(it) + '</p>';
+    if (from === 'bag') {
+      const why = R.canUse(S.cls, it);
+      if (why) h += '<p style="color:var(--bad)">' + esc(why) + '.</p>';
+      else {
+        const then = withItem(it);
+        h += '<h3>If you equip it</h3>' + compareKeys(stats, then).map(([n, a, b]) => {
+          const d = Math.round((b - a) * 10) / 10;
+          return '<div class="row"><span class="muted">' + n + '</span><span>' + a + ' → <b style="color:' + (d > 0 ? 'var(--good)' : d < 0 ? 'var(--bad)' : 'var(--text)') + '">' + b + '</b></span></div>';
+        }).join('');
+        if (it.slot === 'weapon') {
+          if (!R.weaponProficient(S.cls, it.base) && S.cls !== 'wizard') h += '<p style="color:var(--bad)">Not proficient: no proficiency bonus to hit.</p>';
+          if (R.WEAPONS[it.base] && R.wHas(R.WEAPONS[it.base], '2') && S.equip.offhand) h += '<p class="muted">Two-handed: your shield won\'t count while you use it.</p>';
+        }
+        if (it.slot === 'offhand' && S.equip.weapon && R.WEAPONS[S.equip.weapon.base] && R.wHas(R.WEAPONS[S.equip.weapon.base], '2')) h += '<p class="muted">Your weapon is two-handed: the shield won\'t count until you switch.</p>';
+      }
+      if (eq) h += '<p class="muted">Now wearing: ' + rarSpan(eq) + '<br>' + propsText(eq) + '</p>';
+      modal(h, [
+        { text: 'Sell +' + it.value + 'g', fn: () => { S.bag.splice(idx, 1); S.gold += it.value; dirty = true; } },
+        { text: 'Close' },
+        { text: inFight() ? 'Locked (fight)' : 'Equip', primary: true, disabled: !!why || inFight(), fn: () => equip(idx) },
+      ]);
+    } else {
+      modal(h, [{ text: 'Unequip', disabled: S.bag.length >= BAG_MAX || inFight(), fn: () => { S.bag.push(it); delete S.equip[it.slot]; recalc(); dirty = true; } }, { text: 'Close', primary: true }]);
+    }
+  }
+  function equip(idx) {
+    const it = S.bag[idx]; if (!it || R.canUse(S.cls, it) || inFight()) return;
+    const old = S.equip[it.slot];
+    S.bag.splice(idx, 1);
+    if (old) S.bag.push(old);
+    S.equip[it.slot] = it;
+    const hpWas = stats.maxHp; recalc();
+    if (stats.maxHp > hpWas) S.res.hp += stats.maxHp - hpWas;
+    dirty = true; save();
+  }
+
+  // shop: potions always; a few pieces of gear that restock after each boss, or for gold
+  const shopStage = () => Wd.area() * 5 + 5;
+  function restockShop(free) {
+    const cr = R.stageCrIndex(shopStage());
+    S.shop.items = [];
+    for (let i = 0; i < 4; i++) {
+      const r = R.lootRarity(cr, false);
+      const it = R.makeItem(r, null, null, cr); it.price = R.SHOP_PRICE[r];
+      S.shop.items.push(it);
+    }
+    S.shop.stage = shopStage();
+    if (!free) toast('The shop has new stock');
+    dirty = true;
+  }
+  const restockCost = () => 25 * shopStage();
+  function shopPanel() {
+    let h = '<h3>Potions</h3>';
+    for (const p of R.POTIONS) {
+      const n = S.res.potions[p.key] || 0;
+      h += '<div class="row"><span><img class="coin" src="' + SP.url('i_potion', 2) + '"> ' + p.name + ' <span class="muted">' + R.diceText(p.dice, p.bonus) + ' HP · have ' + n + '</span></span>' +
+        '<span style="display:flex;gap:4px"><button class="btn small" data-pot="' + p.key + '" data-n="1"' + (S.gold < p.price ? ' disabled' : '') + '>' + fmt(p.price) + 'g</button>' +
+        '<button class="btn small" data-pot="' + p.key + '" data-n="5"' + (S.gold < p.price * 5 ? ' disabled' : '') + '>×5</button></span></div>';
+    }
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px"><h3>Gear</h3><button class="btn small" data-restock' + (S.gold < restockCost() ? ' disabled' : '') + '>Restock ' + fmt(restockCost()) + 'g</button></div>';
+    S.shop.items.forEach((it, i) => {
+      h += '<div class="row"><span style="display:flex;gap:8px;align-items:center"><span style="width:36px;flex:none">' + cellHtml(it) + '</span><span>' + rarSpan(it) + '<br><span class="muted">' + propsText(it) + '</span></span></span>' +
+        '<button class="btn small" data-buy="' + i + '"' + (S.gold < it.price || S.bag.length >= BAG_MAX ? ' disabled' : '') + '>' + fmt(it.price) + 'g</button></div>';
+    });
+    if (!S.shop.items.length) h += '<p class="muted">Sold out. Restocks when you reach a town.</p>';
+    return h;
+  }
+
+  function menuPanel() {
+    const sell = S.settings.autoSell;
+    let h = '<h3>Settings</h3>';
+    h += '<div class="row"><label class="tog"><input type="checkbox" data-set="autoPotion"' + (S.settings.autoPotion ? ' checked' : '') + '> Drink potions in idle fights below 30% HP</label></div>';
+    h += '<div class="row"><span>Auto-sell new drops</span><select data-autosell>' +
+      '<option value="-1"' + (sell === -1 ? ' selected' : '') + '>Off</option>' +
+      R.RARITIES.slice(0, 3).map((r, i) => '<option value="' + i + '"' + (sell === i ? ' selected' : '') + '>' + r.name + (i ? ' and below' : '') + '</option>').join('') + '</select></div>';
+    h += '<h3 style="margin-top:14px">About</h3><p class="muted">Emberfall Idle — rules follow D&amp;D 5e: d20 + modifier vs AC, damage dice, six ability scores, races, levels 1-20. Your hero keeps fighting for up to 8 hours while the app is closed. Art and effects drawn with pixelfx (MIT).</p>';
+    h += '<div class="row"><span class="muted">Offline progress cap</span><span>8 hours</span></div>';
+    h += '<div class="row"><span class="muted">Record</span><span>' + S.stats.kills + ' kills · ' + S.stats.bosses + ' bosses · ' + S.stats.downs + ' downs</span></div>';
+    h += '<button class="btn" data-reset style="margin-top:12px;border-color:#7a2a2a">Start a new hero…</button>';
+    return h;
+  }
+
+  function bindPanel() {
+    const p = $('panel');
+    p.querySelectorAll('[data-asi]').forEach((b) => b.onclick = () => { const a = b.dataset.asi; asiPick[a] = (asiPick[a] || 0) + 1; renderPanel(); });
+    const rs = p.querySelector('[data-asireset]'); if (rs) rs.onclick = () => { asiPick = {}; renderPanel(); };
+    const ok = p.querySelector('[data-asiok]'); if (ok) ok.onclick = () => {
+      for (const a in asiPick) S.scores[a] = Math.min(R.ABILITY_CAP, S.scores[a] + asiPick[a]);
+      asiPick = {}; S.pendingAsi--; const hpWas = stats.maxHp; recalc(); if (stats.maxHp > hpWas) S.res.hp += stats.maxHp - hpWas; dirty = true; save();
+    };
+    p.querySelectorAll('[data-eq]').forEach((c) => c.onclick = () => { const it = S.equip[c.dataset.eq]; if (it) itemModal(it, 'eq'); });
+    p.querySelectorAll('[data-bag]').forEach((c) => c.onclick = () => { const i = +c.dataset.bag; itemModal(S.bag[i], 'bag', i); });
+    const sa = p.querySelector('[data-sellall]'); if (sa) sa.onclick = () => {
+      let g = 0; S.bag = S.bag.filter((it) => { if (it.rarity === 0) { g += it.value; return false; } return true; });
+      if (g) toast('Sold commons for ' + g + 'g'); S.gold += g; dirty = true;
+    };
+    p.querySelectorAll('[data-pot]').forEach((b) => b.onclick = () => {
+      const pt = R.POTIONS.find((x) => x.key === b.dataset.pot), n = +b.dataset.n;
+      if (S.gold < pt.price * n) return;
+      S.gold -= pt.price * n; S.res.potions[pt.key] = (S.res.potions[pt.key] || 0) + n; dirty = true;
+    });
+    p.querySelectorAll('[data-buy]').forEach((b) => b.onclick = () => {
+      const i = +b.dataset.buy, it = S.shop.items[i];
+      if (!it || S.gold < it.price || S.bag.length >= BAG_MAX) return;
+      S.gold -= it.price; S.shop.items.splice(i, 1); delete it.price; S.bag.push(it); toast('Bought ' + rarSpan(it)); dirty = true;
+    });
+    const rk = p.querySelector('[data-restock]'); if (rk) rk.onclick = () => { if (S.gold >= restockCost()) { S.gold -= restockCost(); restockShop(); } };
+    p.querySelectorAll('[data-set]').forEach((c) => c.onchange = () => { S.settings[c.dataset.set] = c.checked; save(); });
+    const as = p.querySelector('[data-autosell]'); if (as) as.onchange = () => { S.settings.autoSell = +as.value; save(); };
+    const rsBtn = p.querySelector('[data-reset]'); if (rsBtn) rsBtn.onclick = () => modal('<h3>Start over?</h3><p>This deletes ' + esc(S.name) + ', all gear and gold. It cannot be undone.</p>', [
+      { text: 'Keep playing', primary: true }, { text: 'Delete and start over', fn: () => { S = null; localStorage.removeItem(SAVE_KEY); location.reload(); } }]);
+  }
+  function gotoTab(t) {
+    if (BF.on) return;
+    tab = t; lastPanel = '';
+    document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === t));
+    renderPanel();
+  }
+  document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => gotoTab(b.dataset.tab));
+  $('bossbtn').onclick = () => { if (S.travel.hold) askHold(); };
+
+  // ---------- offline progress: the same fights, simulated ----------
+  function offlineProgress(seconds) {
+    seconds = Math.min(OFFLINE_CAP, seconds);
+    if (seconds < 60) return;
+    const res = S.res, base = S.lastSeen || (Date.now() - seconds * 1000);
+    const out = { secs: seconds, kills: 0, xp: 0, gold: 0, items: [], sold: 0, soldGold: 0, downs: 0, levelFrom: S.level, potions: 0, steps: 0, rests: 0, goldFrom: S.gold };
+    const potsBefore = R.POTIONS.reduce((a, p) => a + (res.potions[p.key] || 0), 0);
+    const sim = { items: out.items };
+    let t = 0, guard = 0;
+    const at = () => base + t * 1000;
+    while (t < seconds && guard++ < 20000) {
+      if (S.rest) {
+        const end = (S.rest.until - base) / 1000;
+        if (end > seconds) break;
+        t = Math.max(t, end); out.rests++; finishRest(true); continue;
+      }
+      if (S.travel.at != null || S.travel.hold) break;      // in town, or a boss or rare waits for you
+      t += STEP_SECONDS; out.steps++;
+      const r = Wd.rollStep(sim);
+      if (r && r.fight) {
+        const m = r.fight, f = C.runFight(stats, res, m, S.settings);
+        t += f.round * ROUND_SECONDS + 1.2;
+        if (f.won) {
+          out.kills++; S.stats.kills++;
+          Wd.onKill(m, true);
+          const xp = Math.round(m.xp * (1 + (stats.xp || 0) / 100));
+          out.xp += xp; gainGold(m.gold); gainXpQuiet(xp);
+          if (Math.random() < R.DROP_CHANCE) {
+            const it = dropItem(m.crIndex, false);
+            if (addItem(it, true) === 'kept') out.items.push(it); else { out.sold++; out.soldGold += it.value; }
+          }
+        }
+        if (!f.won || f.heroDown) { out.downs++; S.stats.downs++; res.hp = Math.max(1, res.hp); startRest('long', at(), true); continue; }
+      } else if (r && r.hold) { out.held = r.hold.name; break; }
+      else if (r && r.arrived) { out.arrived = ZONES[S.travel.at].name; break; }
+      if (below() && !S.rest) startRest(C.hitDice(res, stats) > 0 ? 'short' : 'long', at(), true);
+    }
+    out.gold = S.gold - out.goldFrom;
+    out.potions = potsBefore - R.POTIONS.reduce((a, p) => a + (res.potions[p.key] || 0), 0);
+    if (out.steps || out.rests) Wd.say('While you were away: ' + out.steps + ' steps, ' + out.kills + ' monsters defeated.', 'h');
+    showOffline(out);
+  }
+  function gainXpQuiet(n) {
+    S.xp += n;
+    if (S.level >= R.MAX_LEVEL) return;
+    const L = R.levelForXp(S.xp);
+    if (L > S.level) { for (const a of R.ASI_LEVELS) if (a > S.level && a <= L) S.pendingAsi++; S.level = L; recalc(); }
+  }
+  function adAvailable() {
+    if (window.EmberfallApp && window.EmberfallApp.adReady) return !!window.EmberfallApp.adReady();
+    return /^(localhost|127\.0\.0\.1)$/.test(location.hostname);   // a stand-in "test ad" in the local browser build
+  }
+  function showAd(kind, cb) {
+    pendingAd = cb;
+    if (window.EmberfallApp && window.EmberfallApp.showAd) window.EmberfallApp.showAd(kind);
+    else { toast('Test ad (browser build)…'); setTimeout(() => window.emberfallAdDone(kind, true), 1200); }
+  }
+  let pendingAd = null;
+  window.emberfallAdDone = (kind, ok) => { const cb = pendingAd; pendingAd = null; if (cb) cb(!!ok); };
+
+  function showOffline(o) {
+    const hrs = Math.floor(o.secs / 3600), mins = Math.floor((o.secs % 3600) / 60);
+    let h = '<h3>While you were away</h3><p class="muted">' + (hrs ? hrs + 'h ' : '') + mins + 'm away' + (o.secs >= OFFLINE_CAP ? ' (8 hour cap)' : '') + '</p>';
+    h += '<div class="row"><span>Steps walked</span><b>' + o.steps + '</b></div>';
+    if (o.rests) h += '<div class="row"><span>Rests finished</span><b>' + o.rests + '</b></div>';
+    if (o.arrived) h += '<div class="row"><span>Arrived</span><b>' + esc(o.arrived) + '</b></div>';
+    if (o.held) h += '<div class="row"><span>Waiting for you</span><b style="color:var(--ember2)">' + esc(o.held) + '</b></div>';
+    else if (S.travel.at != null && !o.arrived) h += '<div class="row"><span>Waiting in town</span><b>' + esc(ZONES[S.travel.at].name) + '</b></div>';
+    h += '<div class="row"><span>Monsters defeated</span><b>' + o.kills + '</b></div>';
+    h += '<div class="row"><span>Experience</span><b>+' + fmt(o.xp) + '</b></div>';
+    h += '<div class="row"><span>Gold</span><b>+' + fmt(o.gold) + '</b></div>';
+    if (S.level > o.levelFrom) h += '<div class="row"><span>Level</span><b>' + o.levelFrom + ' → ' + S.level + '</b></div>';
+    if (o.items.length) {
+      const counts = R.RARITIES.map((r, i) => [r, o.items.filter((it) => it.rarity === i).length]).filter(([, n]) => n);
+      h += '<div class="row"><span>Gear kept</span><span>' + counts.map(([r, n]) => '<b style="color:' + r.color + '">' + n + ' ' + r.name + '</b>').join(', ') + '</span></div>';
+      const best = o.items.filter((it) => it.rarity >= 2);
+      if (best.length) h += '<div class="row"><span class="muted">Best finds</span><span>' + best.slice(0, 6).map(rarSpan).join(', ') + '</span></div>';
+    }
+    if (o.sold) h += '<div class="row"><span>Sold (auto-sell or full bag)</span><span>' + o.sold + ' for ' + fmt(o.soldGold) + 'g</span></div>';
+    if (o.potions) h += '<div class="row"><span>Potions drunk</span><span>' + o.potions + '</span></div>';
+    if (o.downs) h += '<div class="row"><span>Times dropped to 0 HP</span><span>' + o.downs + '</span></div>';
+    const buttons = [{ text: 'Collect', primary: true }];
+    if (adAvailable() && (o.xp || o.gold)) buttons.unshift({ text: '▶ Watch an ad: double XP & gold', fn: () => showAd('offline', (ok) => {
+      if (!ok) { toast('No reward this time'); return; }
+      S.gold += o.gold; gainXp(o.xp); toast('Doubled: +' + fmt(o.xp) + ' XP, +' + fmt(o.gold) + 'g'); save();
+    }) });
+    modal(h, buttons);
+    dirty = true;
+  }
+
+  // ---------- character creation ----------
+  function showCreate() {
+    const el = $('create');
+    let cls = 'fighter', race = 'human', sub = null, name = '', mode = 'array', rolled = null, assign = null, swapSel = null;
+    const suggested = (values) => { const o = {}; R.CLASSES[cls].suggest.forEach((a, i) => o[a] = values[i]); return o; };
+    const values = () => (mode === 'array' ? R.STANDARD_ARRAY.slice() : rolled.map((r) => r.total).sort((a, b) => b - a));
+    let previewTimer = null;
+    const previewSpec = () => {
+      const st = R.startGear(cls, race), g = {};
+      for (const k in st) g[k] = { base: st[k], rarity: 0 };
+      const sd = race === 'dragonborn' && R.RACES.dragonborn.sub[sub];
+      return { race, sub, cls, scale: sd ? sd.color : undefined, gear: g };
+    };
+    const drawPreview = () => {
+      const c = el.querySelector('#cPreview'); if (!c) return;
+      const pic = FX.portrait(previewSpec(), 2, performance.now() / 1000);
+      const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height); g.drawImage(pic, 0, 0);
+    };
+    const render = () => {
+      if (!assign) assign = suggested(values());
+      const rc = R.RACES[race], sb = rc.sub && rc.sub[sub];
+      const bonus = R.raceBonus(race, sub);
+      let h = '<h1>EMBERFALL</h1><div class="sub">Create your hero</div>';
+      h += '<input type="text" id="cName" maxlength="16" placeholder="Hero name" value="' + esc(name) + '">';
+      h += '<h3 style="margin-top:14px">Race</h3><div class="races">' + Object.keys(R.RACES).map((k) => '<button class="racecard' + (k === race ? ' sel' : '') + '" data-race="' + k + '">' + R.RACES[k].name + '</button>').join('') + '</div>';
+      if (rc.sub) h += '<div class="subs">' + Object.keys(rc.sub).map((k) => '<button class="btn small' + (k === sub ? ' sel' : '') + '" data-sub="' + k + '"' + (rc.sub[k].color ? ' style="border-color:' + rc.sub[k].color + '"' : '') + '>' + rc.sub[k].name + '</button>').join('') + '</div>';
+      const st = R.startGear(cls, race);
+      h += '<div class="preview"><canvas id="cPreview" width="128" height="120"></canvas><div><b>' + esc(R.raceLabel(race, sub)) + ' ' + R.CLASSES[cls].name + '</b>' +
+        '<p class="muted">' + esc(rc.blurb) + '</p>' + (sb && sb.blurb ? '<p class="muted">' + esc(sb.blurb) + '</p>' : '') +
+        (race === 'dragonborn' && sb ? '<p class="muted">' + esc(sb.name) + ' ancestry: ' + sb.dmg + ' breath (' + sb.save.toUpperCase() + ' save), resistance to ' + sb.dmg + '.</p>' : '') +
+        '<p class="muted">Starts with: ' + Object.keys(st).map((k) => k === 'weapon' ? R.WEAPONS[st[k]].name : k === 'armor' ? R.ARMOR[st[k]].name : 'Shield').join(', ') + '</p></div></div>';
+      h += '<h3 style="margin-top:14px">Class</h3><div class="classes">' + Object.keys(R.CLASSES).map((k) => {
+        const c = R.CLASSES[k];
+        return '<button class="clscard' + (k === cls ? ' sel' : '') + '" data-cls="' + k + '"><b>' + c.name + '</b><p>' + c.blurb + '</p></button>';
+      }).join('') + '</div>';
+      h += '<h3 style="margin-top:14px">Ability scores</h3><p class="muted">' + (mode === 'array' ? 'Standard array 15, 14, 13, 12, 10, 8.' : 'Rolled 4d6, dropping the lowest die.') + ' Tap two scores to swap them. Race bonuses are added on top.</p>';
+      h += '<div class="scores">' + R.ABILITIES.map((a) => {
+        const tot = assign[a] + (bonus[a] || 0);
+        return '<div class="score' + (swapSel === a ? ' sel' : '') + '" data-ab="' + a + '"><small>' + R.ABILITY_NAMES[a] + (a === R.CLASSES[cls].primary ? ' ★' : '') + '</small><b>' + tot + '</b><small>' + sign(R.mod(tot)) + (bonus[a] ? ' · ' + assign[a] + '+' + bonus[a] : '') + '</small></div>';
+      }).join('') + '</div>';
+      if (mode === 'roll') h += '<p class="dice">' + rolled.map((r) => '[' + r.rolls.join(', ') + '] → ' + r.total).join(' · ') + '</p>';
+      h += '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+        '<button class="btn small' + (mode === 'array' ? ' sel' : '') + '" data-mode="array">Standard array</button>' +
+        '<button class="btn small' + (mode === 'roll' ? ' sel' : '') + '" data-mode="roll">🎲 Roll 4d6' + (mode === 'roll' ? ' again' : '') + '</button></div>';
+      h += '<button class="btn primary" id="cGo" style="width:100%;margin-top:18px;padding:14px">Begin the adventure</button>';
+      const scrollY = el.scrollTop;
+      el.innerHTML = h; el.classList.add('on'); el.scrollTop = scrollY;
+      drawPreview();
+      $('cName').oninput = (e) => { name = e.target.value; };
+      el.querySelectorAll('[data-race]').forEach((b) => b.onclick = () => { race = b.dataset.race; sub = R.firstSub(race); render(); });
+      el.querySelectorAll('[data-sub]').forEach((b) => b.onclick = () => { sub = b.dataset.sub; render(); });
+      el.querySelectorAll('[data-cls]').forEach((b) => b.onclick = () => { cls = b.dataset.cls; assign = suggested(values()); swapSel = null; render(); });
+      el.querySelectorAll('[data-ab]').forEach((b) => b.onclick = () => {
+        const a = b.dataset.ab;
+        if (!swapSel) swapSel = a;
+        else { if (swapSel !== a) { const t = assign[a]; assign[a] = assign[swapSel]; assign[swapSel] = t; } swapSel = null; }
+        render();
+      });
+      el.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => {
+        mode = b.dataset.mode;
+        if (mode === 'roll') rolled = R.ABILITIES.map(() => R.roll4d6());
+        assign = suggested(values()); swapSel = null; render();
+      });
+      $('cGo').onclick = () => {
+        clearInterval(previewTimer);
+        S = newSave((name || '').trim() || 'Hero', cls, race, sub, Object.assign({}, assign));
+        recalc(); C.longRest(S.res, stats);
+        el.classList.remove('on');
+        restockShop(true); startGame(); save();
+        modal('<h3>Welcome to Emberfall</h3><p>' + esc(S.name) + ' the ' + esc(R.raceLabel(race, sub)) + ' ' + R.CLASSES[cls].name + ' walks the roads on their own, rolling real dice for every step and every attack. Pick a road on the <b>Map</b>. When a boss or rare turns up, <b>you</b> choose: fight it yourself turn by turn, let your hero fight, or avoid it.</p><p class="muted">You start with 2 Potions of Healing and your class\'s gear. Gear drops from monsters; the Shop sells potions and gear for gold.</p>', [{ text: "Let's go", primary: true }]);
+      };
+    };
+    render();
+    previewTimer = setInterval(drawPreview, 1000 / 12);
+  }
+
+  // ---------- the world: zone maps and the quest board (js/world.js) ----------
+  const Wd = window.EFWorld({
+    R, C, FX, ZONES, VERSIONS, BOOK_NAMES, esc, fmt, rarSpan, toast, modal, addItem, dropItem, gainGold, gainXp, gotoTab, save,
+    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold,
+    dirty: () => { dirty = true; },
+    setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
+    onRoad: () => { resume(); dirty = true; },
+    onTown: (z, isNew, sim) => { restockShop(true); if (!sim) { toast((isNew ? '🏘 New town: ' : '🏘 ') + ZONES[z].name); enterTown(); } },
+  });
+
+  // ---------- start + main loop ----------
+  let last = 0, dailyT = 0;
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
+    if (S) {
+      if (B.mode === 'idle') tickIdle(dt);
+      dailyT += dt; if (dailyT > 5) { dailyT = 0; if (Wd.daily()) { toast('📜 New quests on the board'); dirty = true; } }
+      draw(dt);
+      hud();
+      if (dirty && !BF.on) renderPanel();
+    }
+    requestAnimationFrame(frame);
+  }
+  function startGame() {
+    Wd.ensure();
+    recalc();
+    if (!S.res.slots) C.longRest(S.res, stats);
+    B.heroHpShown = S.res.hp;
+    FX.size(); resume(); dirty = true;
+    if (!S.shop.items.length) restockShop(true);
+  }
+  // closing or hiding the app: save; coming back after a while counts as time away
+  document.addEventListener('visibilitychange', () => {
+    if (!S) return;
+    if (document.hidden) save();
+    else {
+      const away = (Date.now() - S.lastSeen) / 1000;
+      if (away >= 60 && !BF.on && !inFight()) { offlineProgress(away); B.heroHpShown = S.res.hp; resume(); }
+      S.lastSeen = Date.now();
+    }
+  });
+  window.addEventListener('pagehide', save);
+  setInterval(() => { if (S && !document.hidden) save(); }, 15000);
+
+  $('coinImg').src = SP.url('i_coin', 4);
+  S = load();
+  if (S) {
+    startGame();
+    const away = (Date.now() - (S.lastSeen || Date.now())) / 1000;
+    if (away >= 60) { offlineProgress(away); B.heroHpShown = S.res.hp; resume(); }
+  } else showCreate();
+  requestAnimationFrame(frame);
+
+  // for testing in the browser console
+  // debug (browser console): EF.forceNext = 'behir' makes the next fight that monster
+  window.EF = { forceNext: null, get S() { return S; }, get stats() { return stats; }, offline: (s) => offlineProgress(s), save, B, BF, forceStep: null, askHold };
+})();

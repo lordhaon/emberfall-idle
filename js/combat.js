@@ -1,0 +1,468 @@
+// Emberfall Idle — turn-by-turn combat between the hero and one monster, on the 5e rules in rules.js.
+// A fight produces a list of events (rolls, hits, saves, heals) that the screen plays back; the offline
+// simulation runs the same code and ignores the events.
+(function (root) {
+  'use strict';
+  const R = root.EFR || require('./rules.js');
+  const C = {};
+
+  // ---------- rests ----------
+  // max hit points now: a specter's Life Drain lowers it until a long rest
+  C.maxHp = (s, res) => Math.max(0, s.maxHp - ((res && res.drained) || 0));
+  // 5e hit dice: you have one per level; a short rest spends them to heal, a long rest gives back half your total
+  C.hitDice = (res, s) => (res.hdLeft === undefined ? s.level : Math.min(s.level, res.hdLeft));
+  C.longRest = (res, s) => {
+    res.hdLeft = Math.min(s.level, C.hitDice(res, s) + Math.max(1, Math.floor(s.level / 2)));
+    res.drained = 0;
+    res.hp = s.maxHp;
+    res.secondWind = s.secondWind || 0;
+    res.actionSurge = s.actionSurge || 0;
+    res.rage = s.rageUses || 0;
+    res.slots = s.slots ? s.slots.slice() : [];
+    res.breath = s.breath ? 1 : 0;
+    res.relentless = s.traits.relentless ? 1 : 0;
+    res.rebuke = s.rebuke ? 1 : 0;
+    res.fightsSinceRest = 0;
+    return res;
+  };
+  // a short rest: spend hit dice (roll + CON each) until at 75% HP or out of dice; short-rest features come back.
+  // returns the rolls spent, for the log
+  C.shortRest = (res, s) => {
+    const mx = C.maxHp(s, res), rolls = [];
+    res.hdLeft = C.hitDice(res, s);
+    while (res.hp < mx * 0.75 && res.hdLeft > 0) {
+      const r = 1 + Math.floor(R.rng() * s.hd), got = Math.max(1, r + s.mods.con);
+      res.hp = Math.min(mx, res.hp + got); res.hdLeft--; rolls.push(r);
+    }
+    res.secondWind = s.secondWind || 0;
+    res.actionSurge = s.actionSurge || 0;
+    res.breath = s.breath ? 1 : 0;
+    return rolls;
+  };
+  C.FIGHTS_PER_LONG_REST = 10;
+
+  C.newFight = (s, res, monster, opts) => {
+    opts = opts || {};
+    const heroInit = R.d20(0, s.traits.lucky).natural + s.mods.dex;
+    const monInit = R.d20(0).natural + 1;
+    return {
+      s, res, m: monster, boss: !!opts.boss, round: 1,
+      heroFirst: heroInit >= monInit, heroInit, monInit,
+      raging: false, reckless: false, dodging: false, shieldUp: false,
+      over: false, won: false, events: [],
+    };
+  };
+
+  const ev = (f, e) => { f.events.push(e); return e; };
+
+  // damage to the monster, after its resistances; returns what it took
+  function hurtMonster(f, n, type, magic, crit) {
+    const m = f.m, t = R.monsterTakes(m, n, type, magic);
+    m.hp = Math.max(0, m.hp - t.n);
+    // Ochre Jelly: slashing or lightning splits it, once; the second half fights on after the first dies
+    if (m.split && !m.didSplit && t.n > 0 && m.hp >= 10 && (type === 'slashing' || type === 'lightning')) {
+      m.didSplit = true;
+      const half = Math.floor(m.hp / 2); m.hp -= half; m.pending = half;
+      ev(f, { t: 'note', who: 'monster', kind: 'split', hp: m.hp, text: m.name + ' splits in two! (' + m.hp + ' HP now, ' + half + ' HP waiting)' });
+    }
+    if (m.hp <= 0 && m.fortitude && t.n > 0 && type !== 'radiant' && !crit) {
+      // Zombie: Undead Fortitude, CON save DC 5 + the damage
+      const sv = R.d20(0).natural + m.save, dc = 5 + t.n;
+      if (sv >= dc) { m.hp = 1; ev(f, { t: 'note', who: 'monster', kind: 'fortitude', hp: 1, text: 'Undead Fortitude: its CON save ' + sv + ' vs DC ' + dc + ', it stays up at 1 HP' }); }
+      else ev(f, { t: 'note', who: 'monster', text: 'Undead Fortitude: its CON save ' + sv + ' vs DC ' + dc + ', fails' });
+    }
+    if (m.hp <= 0 && m.pending) {
+      m.hp = m.maxHp = m.pending; m.pending = 0;
+      ev(f, { t: 'note', who: 'monster', kind: 'revive', hp: m.hp, text: 'The other half of ' + m.name + ' comes at you (' + m.hp + ' HP)' });
+    }
+    if (m.hp <= 0) m.dead = true;
+    return t;
+  }
+  // damage to the hero, after resistances (Rage: physical; race: its own list); Relentless Endurance may save them
+  function hurtHero(f, n, type) {
+    const { s, res } = f;
+    const notes = [];
+    if (n && f.raging && R.PHYSICAL.indexOf(type) >= 0) { n = Math.floor(n / 2); notes.push('rage halves it'); }
+    else if (n && s.traits.resist.indexOf(type) >= 0) { n = Math.floor(n / 2); notes.push('resistant to ' + type); }
+    res.hp = Math.max(0, res.hp - n);
+    if (res.hp <= 0 && res.relentless > 0) {
+      res.relentless--; res.hp = 1;
+      ev(f, { t: 'buff', who: 'hero', label: 'Relentless!', text: 'Relentless Endurance: you drop to 1 HP instead of 0' });
+    }
+    return { n, notes };
+  }
+  // a saving throw: monster effect against the hero. Returns {total, ok, rolls, adv}
+  function heroSaves(f, ab, dc, dmgType, magic) {
+    const { s } = f;
+    let adv = 0;
+    if (s.traits.cunning && magic && ['int', 'wis', 'cha'].indexOf(ab) >= 0) adv = 1;
+    if (s.traits.poisonRes && dmgType === 'poison') adv = 1;
+    const r = R.d20(adv, s.traits.lucky);
+    const total = r.natural + R.heroSave(s, ab);
+    return { total, ok: total >= dc, rolls: r.rolls, natural: r.natural, adv };
+  }
+
+  // the monster is dead: a gas spore bursts first; the hero may drop from it even though the fight is won
+  function killed(f) {
+    const { m, res } = f;
+    f.over = true; f.won = true;
+    const b = m.deathBurst;
+    if (b) {
+      const r = R.roll(b.dice[0][0], b.dice[0][1]);
+      const sv = heroSaves(f, b.save, m.dc, b.dmg, false);
+      const hurt = hurtHero(f, sv.ok ? Math.floor(r.total / 2) : r.total, b.dmg);
+      ev(f, { t: 'special', who: 'monster', kind: 'burst', label: b.name, dmgType: b.dmg, dmg: hurt.n, save: sv,
+        text: m.name + ' bursts: ' + R.diceText(b.dice, 0) + ' = ' + r.total + ' ' + b.dmg + '. Your ' + b.save.toUpperCase() + ' save ' + (sv.adv ? '(advantage) ' : '') + sv.total + ' vs DC ' + m.dc + (sv.ok ? ': half' : ': full') + (hurt.notes.length ? ', ' + hurt.notes.join(', ') : '') + ' → ' + hurt.n });
+    }
+    ev(f, { t: 'kill' });
+    if (res.hp <= 0) { f.heroDown = true; ev(f, { t: 'down' }); }
+  }
+
+  // a STR check to break out of whatever holds you
+  function escapeCheck(f) {
+    const { s, m } = f, c = R.d20(0, s.traits.lucky), total = c.natural + s.mods.str;
+    if (total >= m.dc) { ev(f, { t: 'note', who: 'hero', kind: 'free', text: 'STR check ' + total + ' vs DC ' + m.dc + ': you break free of ' + f.held.what }); f.held = null; }
+    else ev(f, { t: 'note', who: 'hero', text: 'STR check ' + total + ' vs DC ' + m.dc + ': still held' });
+  }
+  const HOLDS = {
+    grapple: { label: 'Constrict', what: 'the coils', escape: true, disadv: false, text: 'you are held in its coils' },
+    engulf: { label: 'Engulfed', what: 'the cube', escape: true, disadv: true, text: 'you are engulfed: acid each turn, your attacks at disadvantage' },
+    swallow: { label: 'Swallowed', what: 'its gullet', escape: false, disadv: true, text: 'you are swallowed: acid each turn, your attacks at disadvantage, until it dies' },
+    drain: { label: 'Blood Drain', what: 'the stirge', escape: true, disadv: false, onMonsterTurn: true, text: 'it latches on and starts to drink' },
+  };
+  function hold(f, type, sp) {
+    const H = HOLDS[type];
+    f.held = { type, label: H.label, what: H.what, escape: H.escape, disadv: H.disadv, onMonsterTurn: !!H.onMonsterTurn, dice: sp.dice, dmgType: sp.dmg, drained: 0, cap: sp.cap || 0 };
+    return H.text;
+  }
+
+  // ---------- the hero's turn ----------
+  // choice: {action: 'attack'|'surgeAttack'|'magicMissile'|'scorchingRay'|'fireball'|'cantrip'|'breath'|'potion'|'dodge',
+  //          bonus: 'secondWind'|'rage'|null, potion, reckless}
+  C.heroTurn = (f, choice) => {
+    const { s, res, m } = f;
+    f.dodging = false; f.shieldUp = false;
+    if (f.held && !f.held.onMonsterTurn) {
+      // held: constricted, engulfed or swallowed. It hurts at the start of your turn; then a STR check to get out, if there is one
+      const g = f.held, r = R.roll(g.dice[0][0], g.dice[0][1]);
+      const hurt = hurtHero(f, r.total, g.dmgType);
+      ev(f, { t: 'special', who: 'monster', kind: 'hold', label: g.label, dmgType: g.dmgType, dmg: hurt.n, hit: true,
+        text: g.label + ': ' + R.diceText(g.dice, 0) + ' = ' + r.total + ' ' + g.dmgType + (hurt.notes.length ? ', ' + hurt.notes.join(', ') : '') + ' → ' + hurt.n });
+      if (res.hp <= 0) { f.over = true; f.won = false; ev(f, { t: 'down' }); return; }
+      if (g.escape) escapeCheck(f);
+    } else if (f.held && f.held.escape) escapeCheck(f);
+    if (f.stunned) {
+      f.stunned = false;
+      ev(f, { t: 'note', who: 'hero', kind: 'stunned', text: (f.stunWhy || 'Stunned') + ': you lose this turn' });
+      return;
+    }
+    if (choice.bonus === 'secondWind' && res.secondWind > 0) {
+      res.secondWind--;
+      const r = R.roll(1, 10); const amt = r.total + s.level;
+      res.hp = Math.min(C.maxHp(s, res), res.hp + amt);
+      ev(f, { t: 'heal', who: 'hero', amt, label: 'Second Wind', text: 'Second Wind: 1d10+' + s.level + ' = ' + amt, rolls: r.rolls });
+    }
+    if (choice.bonus === 'rage' && res.rage > 0 && !f.raging) {
+      res.rage--; f.raging = true;
+      ev(f, { t: 'buff', who: 'hero', label: 'RAGE!', fx: 'rage', text: 'Rage: +' + s.rageDmg + ' damage on STR attacks, physical damage halved' });
+    }
+    if (s.cls === 'barbarian') f.reckless = !!choice.reckless && s.reckless;
+    const act = choice.action;
+    if (act === 'attack' || act === 'surgeAttack') {
+      doAttacks(f);
+      if (act === 'surgeAttack' && res.actionSurge > 0 && !m.dead) {
+        res.actionSurge--;
+        ev(f, { t: 'buff', who: 'hero', label: 'Action Surge!', text: 'Action Surge: another action' });
+        doAttacks(f);
+      }
+    } else if (act === 'potion') {
+      const p = R.POTIONS.find((x) => x.key === choice.potion);
+      if (p && (res.potions[p.key] || 0) > 0) {
+        res.potions[p.key]--;
+        const r = R.roll(p.dice[0][0], p.dice[0][1]); const amt = r.total + p.bonus;
+        res.hp = Math.min(C.maxHp(s, res), res.hp + amt);
+        ev(f, { t: 'heal', who: 'hero', amt, label: p.name, fx: 'potion', text: p.name + ': ' + R.diceText(p.dice, p.bonus) + ' = ' + amt, rolls: r.rolls });
+      }
+    } else if (act === 'dodge') {
+      f.dodging = true;
+      ev(f, { t: 'buff', who: 'hero', label: 'Dodge', text: 'Dodge: attacks against you have disadvantage' });
+    } else if (act === 'cantrip' && s.cantrip) {
+      const a = { toHit: s.cantrip.toHit, dice: s.cantrip.dice, dmgBonus: 0, critMin: 20, adv: 0, lucky: !!s.traits.lucky };
+      const r = R.attack(a, m.ac);
+      const e = ev(f, { t: 'attack', who: 'hero', res: r, ac: m.ac, label: 'Fire Bolt', fx: 'firebolt', spell: true });
+      if (r.hit) e.took = hurtMonster(f, r.dmg, 'fire', true);
+    } else if (act === 'breath' && s.breath && res.breath > 0) {
+      res.breath--;
+      const b = s.breath; const r = R.roll(b.dice[0][0], b.dice[0][1]);
+      const save = R.d20(0).natural + m.save; const ok = save >= b.dc;
+      const dmg = ok ? Math.floor(r.total / 2) : r.total;
+      const took = hurtMonster(f, dmg, b.dmg, true);
+      ev(f, { t: 'spell', who: 'hero', label: 'Breath Weapon', fx: 'breath', dmgType: b.dmg, rolls: r.rolls, dmg: took.n,
+        text: 'Breath Weapon (' + b.dmg + '): ' + R.diceText(b.dice, 0) + ' = ' + r.total + '. Its ' + b.save.toUpperCase() + ' save ' + save + ' vs DC ' + b.dc + (ok ? ': half' : ': full') + (took.note ? ' (' + took.note + ')' : '') + ' → ' + took.n });
+    } else if (act === 'magicMissile') {
+      const lvl = useSlot(res, 1);
+      if (lvl) {
+        const darts = 2 + lvl; let total = 0; const rolls = [];
+        for (let i = 0; i < darts; i++) { const r = R.d(4); rolls.push(r); total += r + 1; }
+        const took = hurtMonster(f, total, 'force', true);
+        ev(f, { t: 'spell', who: 'hero', label: 'Magic Missile', fx: 'missiles', text: 'Magic Missile (slot ' + lvl + '): ' + darts + ' darts of 1d4+1 = ' + total, rolls, dmg: took.n });
+      }
+    } else if (act === 'scorchingRay') {
+      const lvl = useSlot(res, 2);
+      if (lvl) {
+        const rays = 1 + lvl;
+        ev(f, { t: 'spell', who: 'hero', label: 'Scorching Ray', text: 'Scorching Ray (slot ' + lvl + '): ' + rays + ' rays' });
+        for (let i = 0; i < rays && !m.dead; i++) {
+          const a = { toHit: s.toHit, dice: [[2, 6]], dmgBonus: 0, critMin: 20, adv: 0, lucky: !!s.traits.lucky };
+          const r = R.attack(a, m.ac);
+          const e = ev(f, { t: 'attack', who: 'hero', res: r, ac: m.ac, label: 'Ray', fx: 'ray', spell: true });
+          if (r.hit) e.took = hurtMonster(f, r.dmg, 'fire', true);
+        }
+      }
+    } else if (act === 'fireball') {
+      const lvl = useSlot(res, 3);
+      if (lvl) {
+        const n = 5 + lvl; const r = R.roll(n, 6);
+        const save = R.d20(0).natural + m.save;
+        const ok = save >= s.spellDC;
+        const took = hurtMonster(f, ok ? Math.floor(r.total / 2) : r.total, 'fire', true);
+        ev(f, { t: 'spell', who: 'hero', label: 'Fireball', fx: 'fireball', rolls: r.rolls, dmg: took.n,
+          text: 'Fireball (slot ' + lvl + '): ' + n + 'd6 = ' + r.total + '. Its DEX save ' + save + ' vs DC ' + s.spellDC + (ok ? ': half' : ': full') + (took.note ? ' (' + took.note + ')' : '') + ' → ' + took.n });
+      }
+    }
+    if (m.dead) killed(f);
+  };
+
+  function doAttacks(f) {
+    const { s, m } = f;
+    let sneakUsed = false;
+    let label = s.weapon.name, fx = s.cls === 'wizard' ? 'firebolt' : 'melee', type = s.weapon.type;
+    if (s.cantrips) {
+      // the cantrip that does most against this monster
+      let best = null, bestV = -1;
+      for (const c of s.cantrips) {
+        const t = R.monsterTakes(m, 100, c.type, true).n * (c.die + 1);
+        if (t > bestV) { bestV = t; best = c; }
+      }
+      label = best.name; fx = best.fx; type = best.type;
+    }
+    for (let i = 0; i < s.attacks && !m.dead; i++) {
+      const a = R.heroAttack(s, f);
+      if ((f.held && f.held.disadv) || f.frightened) a.adv = Math.sign((a.adv || 0) - 1);
+      if (s.cantrips) a.dice = [[a.dice[0][0], s.cantrips.find((c) => c.name === label).die]];
+      const sneak = s.cls === 'rogue' && s.sneakDice && !sneakUsed && a.adv > 0;
+      if (sneak) a.extraDice.push([s.sneakDice, 6]);
+      const r = R.attack(a, m.ac);
+      if (r.hit && sneak) { sneakUsed = true; r.sneak = true; }
+      const e = ev(f, { t: 'attack', who: 'hero', res: r, ac: m.ac, label, fx, weapon: s.weapon.key, spell: s.cls === 'wizard', dmgType: type });
+      if (r.hit) {
+        e.took = hurtMonster(f, r.dmg, type, s.cls === 'wizard' || s.magicWeapon, r.crit);
+      }
+    }
+  }
+  function useSlot(res, min) {
+    for (let l = min; l <= res.slots.length; l++) if (res.slots[l - 1] > 0) { res.slots[l - 1]--; return l; }
+    return 0;
+  }
+  C.hasSlot = (res, min) => { for (let l = min; l <= (res.slots || []).length; l++) if (res.slots[l - 1] > 0) return true; return false; };
+
+  // ---------- the monster's turn ----------
+  // opts.autoShield: a wizard casts Shield (1st-level slot) when +5 AC turns a hit into a miss
+  C.monsterTurn = (f, opts) => {
+    opts = opts || {};
+    const { s, res, m } = f;
+    // a used special recharges on a d6
+    if (m.special && !m.special.charged) {
+      const r = R.d(6);
+      if (r >= m.special.recharge) { m.special.charged = true; ev(f, { t: 'note', who: 'monster', text: m.name + "'s " + m.special.name + ' recharges (d6: ' + r + ')' }); }
+    }
+    f.frightened = false;  // fear from its last turn has passed with your turn
+    if (f.held && f.held.onMonsterTurn) {
+      // Blood Drain: a latched stirge drinks instead of attacking, until it is full
+      const g = f.held, r = R.roll(g.dice[0][0], g.dice[0][1]);
+      const hurt = hurtHero(f, r.total, g.dmgType);
+      g.drained += hurt.n;
+      ev(f, { t: 'special', who: 'monster', kind: 'hold', label: g.label, dmgType: g.dmgType, dmg: hurt.n, hit: true,
+        text: m.name + ' drinks: ' + R.diceText(g.dice, 0) + ' = ' + r.total + ' → ' + hurt.n + ' (' + g.drained + ' / ' + g.cap + ')' });
+      afterHeroHurt(f, hurt.n);
+      if (g.drained >= g.cap && res.hp > 0) { f.held = null; ev(f, { t: 'note', who: 'monster', kind: 'free', text: m.name + ' is full and lets go' }); }
+    } else if (m.special && m.special.charged && !(f.held && HOLDS[m.special.type]) && (f.round > 1 || !f.heroFirst || R.rng() < 0.5)) {
+      const sp = m.special; sp.charged = false;
+      if (sp.type === 'engulf') {
+        // no attack roll: a DEX save to step aside
+        const sv = heroSaves(f, 'dex', m.dc, sp.dmg, false);
+        let text = m.name + ' uses ' + sp.name + '. Your DEX save ' + sv.total + ' vs DC ' + m.dc, total = 0;
+        if (sv.ok) text += ': you dodge aside';
+        else {
+          const r = R.roll(sp.dice[0][0], sp.dice[0][1]), hurt = hurtHero(f, r.total, sp.dmg); total = hurt.n;
+          text += ': ' + hold(f, 'engulf', sp) + '. ' + R.diceText(sp.dice, 0) + ' = ' + r.total + ' ' + sp.dmg + ' → ' + hurt.n;
+        }
+        ev(f, { t: 'special', who: 'monster', kind: 'engulf', label: sp.name, dmgType: sp.dmg, dmg: total, hit: !sv.ok, text });
+        afterHeroHurt(f, total);
+      } else if (sp.type === 'wail') {
+        // Banshee: once a fight; a failed CON save takes it all, a success none
+        const sv = heroSaves(f, 'con', m.dc, sp.dmg, true);
+        const r = R.roll(sp.dice[0][0], sp.dice[0][1]), hurt = sv.ok ? { n: 0, notes: [] } : hurtHero(f, r.total, sp.dmg);
+        ev(f, { t: 'special', who: 'monster', kind: 'wail', label: sp.name, dmgType: sp.dmg, dmg: hurt.n, hit: !sv.ok, save: sv,
+          text: m.name + ' wails! Your CON save ' + (sv.adv ? '(advantage) ' : '') + sv.total + ' vs DC ' + m.dc + (sv.ok ? ': you hold firm' : ': ' + R.diceText(sp.dice, 0) + ' = ' + r.total + ' psychic' + (hurt.notes.length ? ', ' + hurt.notes.join(', ') : '') + ' → ' + hurt.n) });
+        afterHeroHurt(f, hurt.n);
+      } else if (sp.type === 'ray') {
+        // Gazer: one eye ray, picked at random
+        const ray = ['daze', 'fear', 'frost'][Math.floor(R.rng() * 3)];
+        let text = m.name + ' fires its ', total = 0, hit = false, dmgType = 'psychic';
+        if (ray === 'frost') {
+          dmgType = 'cold';
+          const sv = heroSaves(f, 'dex', m.dc, 'cold', true), r = R.roll(sp.dice[0][0], sp.dice[0][1]);
+          const hurt = hurtHero(f, sv.ok ? Math.floor(r.total / 2) : r.total, 'cold'); total = hurt.n; hit = true;
+          text += 'Frost Ray: ' + R.diceText(sp.dice, 0) + ' = ' + r.total + ' cold. Your DEX save ' + sv.total + ' vs DC ' + m.dc + (sv.ok ? ': half' : ': full') + ' → ' + hurt.n;
+        } else {
+          const sv = heroSaves(f, 'wis', m.dc, 'psychic', true);
+          hit = !sv.ok;
+          if (ray === 'daze') { if (!sv.ok) { f.stunned = true; f.stunWhy = 'Dazed'; } text += 'Dazing Ray. Your WIS save ' + sv.total + ' vs DC ' + m.dc + (sv.ok ? ': you shake it off' : ': dazed, you lose your next turn'); }
+          else { if (!sv.ok) f.frightened = 'next'; text += 'Fear Ray. Your WIS save ' + sv.total + ' vs DC ' + m.dc + (sv.ok ? ': you hold firm' : ': frightened, your next attacks at disadvantage'); }
+        }
+        ev(f, { t: 'special', who: 'monster', kind: 'ray', ray, label: sp.name, dmgType, dmg: total, hit, stun: ray === 'daze' && hit, text });
+        afterHeroHurt(f, total);
+      } else if (sp.type === 'stun') {
+        const sv = heroSaves(f, sp.save, m.dc, sp.dmg, sp.magic);
+        if (!sv.ok) { f.stunned = true; f.stunWhy = 'Stunned by the spores'; }
+        ev(f, { t: 'special', who: 'monster', kind: 'stun', label: sp.name, dmgType: sp.dmg, dmg: 0, stun: !sv.ok, save: sv,
+          text: m.name + ' uses ' + sp.name + '. Your CON save ' + (sv.adv ? '(advantage) ' : '') + sv.total + ' vs DC ' + m.dc + (sv.ok ? ': you shrug it off' : ': stunned, you lose your next turn') });
+      } else if (sp.type === 'stinger' || HOLDS[sp.type]) {
+        // an attack roll first; on a hit, the sting's poison (CON save for half) or the coils (held until you break free)
+        const ac = s.ac + (f.shieldUp ? 5 : 0);
+        const a = R.attack(R.monsterAttack(m, f.reckless ? 1 : 0), ac);
+        let total = 0, text = m.name + ' uses ' + sp.name + ': d20 ' + a.natural + ' = ' + a.total + ' vs AC ' + ac;
+        if (a.hit) {
+          const hurt = hurtHero(f, a.dmg, m.dmgType);
+          total = hurt.n;
+          text += ', hit, ' + a.dmgText + ' = ' + a.dmg + ' ' + m.dmgType + (hurt.notes.length ? ' (' + hurt.notes.join(', ') + ')' : '') + ' → ' + hurt.n;
+          if (sp.type === 'stinger') {
+            const r = R.roll(sp.dice[0][0], sp.dice[0][1]);
+            const sv = heroSaves(f, sp.save, m.dc, 'poison', false);
+            const ph = hurtHero(f, sv.ok ? Math.floor(r.total / 2) : r.total, 'poison');
+            total += ph.n;
+            text += '; then ' + R.diceText(sp.dice, 0) + ' = ' + r.total + ' poison, your CON save ' + (sv.adv ? '(advantage) ' : '') + sv.total + ' vs DC ' + m.dc + (sv.ok ? ': half' : ': full') + (ph.notes.length ? ', ' + ph.notes.join(', ') : '') + ' → ' + ph.n;
+          } else {
+            text += '; ' + hold(f, sp.type, sp) + (HOLDS[sp.type].escape ? ' (STR check DC ' + m.dc + ' each turn to break free)' : '');
+          }
+        } else text += ', miss';
+        ev(f, { t: 'special', who: 'monster', kind: sp.type, label: sp.name, dmgType: sp.type === 'stinger' ? 'poison' : m.dmgType, dmg: total, hit: a.hit, natural: a.natural, text });
+        afterHeroHurt(f, total);
+      } else {
+      const r = R.roll(sp.dice[0][0], sp.dice[0][1]);
+      const sv = heroSaves(f, sp.save, m.dc, sp.dmg, sp.magic);
+      const raw = sv.ok ? Math.floor(r.total / 2) : r.total;
+      const hurt = hurtHero(f, raw, sp.dmg);
+      ev(f, { t: 'special', who: 'monster', label: sp.name, dmgType: sp.dmg, dmg: hurt.n, save: sv,
+        text: m.name + ' uses ' + sp.name + ': ' + R.diceText(sp.dice, 0) + ' = ' + r.total + ' ' + sp.dmg + '. Your ' + sp.save.toUpperCase() + ' save ' +
+          (sv.adv ? '(advantage) ' : '') + sv.total + ' vs DC ' + m.dc + (sv.ok ? ': half' : ': full') + (hurt.notes.length ? ', ' + hurt.notes.join(', ') : '') + ' → ' + hurt.n });
+      afterHeroHurt(f, hurt.n);
+      }
+    } else {
+      let uncanny = !!s.uncannyDodge, usedExtra = false;
+      for (let i = 0; i < m.attacks && res.hp > 0; i++) {
+        const adv = (f.reckless ? 1 : 0) + (f.dodging ? -1 : 0);
+        const a = R.monsterAttack(m, adv);
+        const ac = s.ac + (f.shieldUp ? 5 : 0);
+        const r = R.attack(a, ac);
+        if (r.hit && !r.crit && !f.shieldUp && s.cls === 'wizard' && opts.autoShield !== false && r.total < s.ac + 5 && C.hasSlot(res, 1)) {
+          useSlot(res, 1); f.shieldUp = true; r.hit = false; r.dmg = 0; r.shielded = true;
+          ev(f, { t: 'spell', who: 'hero', label: 'Shield', fx: 'shield', text: 'Shield: +5 AC until your next turn' });
+        }
+        if (r.hit && m.extraOnce && !(m.extraOnce.perTurn ? usedExtra : m.extraUsed)) {
+          // Hobgoblin's Martial Advantage (once a turn) / Bugbear's Surprise Attack (its first hit)
+          const x = R.roll(2, 6); r.dmg += x.total; r.dmgText += ' + 2d6 ' + m.extraOnce.name; usedExtra = true; m.extraUsed = true;
+        }
+        let dmg = r.hit ? r.dmg : 0;
+        const notes = [];
+        if (dmg && uncanny) { uncanny = false; dmg = Math.floor(dmg / 2); notes.push('Uncanny Dodge halves it'); }
+        const hurt = hurtHero(f, dmg, m.dmgType);
+        if (hurt.n && m.lifeDrain) {
+          // Specter: the necrotic damage also lowers your max HP until a long rest
+          res.drained = (res.drained || 0) + hurt.n;
+          const mx = C.maxHp(s, res); if (res.hp > mx) res.hp = mx;
+          hurt.notes.push('max HP −' + hurt.n + ' until a long rest');
+        }
+        r.taken = hurt.n; r.notes = notes.concat(hurt.notes); r.dmgType = m.dmgType;
+        ev(f, { t: 'attack', who: 'monster', res: r, ac, dmgType: m.dmgType });
+        if (r.hit && m.paralyze && res.hp > 0 && !f.stunned) {
+          // Ghoul claws: CON save or paralyzed for your next turn (elves are immune)
+          if (s.race === 'elf') ev(f, { t: 'note', who: 'hero', text: 'Paralyzing claws: elves are immune' });
+          else {
+            const sv = heroSaves(f, 'con', m.dc, 'poison', false);
+            if (!sv.ok) { f.stunned = true; f.stunWhy = 'Paralyzed'; }
+            ev(f, { t: 'note', who: 'hero', kind: sv.ok ? '' : 'paralyzed', text: 'Paralyzing claws: your CON save ' + sv.total + ' vs DC ' + m.dc + (sv.ok ? ': you resist' : ': paralyzed, you lose your next turn') });
+          }
+        }
+        if (res.hp <= 0 && C.maxHp(s, res) <= 0) res.hp = 0;
+        afterHeroHurt(f, hurt.n);
+        if (m.dead) break;
+      }
+    }
+    if (m.dead) killed(f);
+    else if (res.hp <= 0) { f.over = true; f.won = false; ev(f, { t: 'down' }); }
+    f.round++;
+  };
+  // Hellish Rebuke: a tiefling's reaction to being hurt, once per long rest
+  function afterHeroHurt(f, n) {
+    const { s, res, m } = f;
+    if (!n || !s.rebuke || res.rebuke <= 0 || res.hp <= 0 || m.dead) return;
+    res.rebuke--;
+    const r = R.roll(3, 10);
+    const save = R.d20(0).natural + m.save; const ok = save >= s.rebuke.dc;
+    const took = hurtMonster(f, ok ? Math.floor(r.total / 2) : r.total, 'fire', true);
+    ev(f, { t: 'spell', who: 'hero', label: 'Hellish Rebuke', fx: 'rebuke', rolls: r.rolls, dmg: took.n,
+      text: 'Hellish Rebuke: 3d10 = ' + r.total + ' fire. Its DEX save ' + save + ' vs DC ' + s.rebuke.dc + (ok ? ': half' : ': full') + (took.note ? ' (' + took.note + ')' : '') + ' → ' + took.n });
+  }
+
+  // ---------- the idle hero's choices ----------
+  C.idleChoice = (f, settings) => {
+    const { s, res } = f;
+    const c = { action: 'attack', bonus: null };
+    const hpPct = res.hp / Math.max(1, C.maxHp(s, res));
+    if (s.cls === 'fighter' && res.secondWind > 0 && hpPct < 0.5) c.bonus = 'secondWind';
+    if (s.cls === 'barbarian') {
+      if (!f.raging && res.rage > 0) c.bonus = 'rage';
+      c.reckless = s.reckless && hpPct > 0.4;
+    }
+    if (s.cls === 'fighter' && res.actionSurge > 0 && f.round === 1 && f.m.hp > s.attacks * 10) c.action = 'surgeAttack';
+    if (s.breath && res.breath > 0 && f.m.hp > 6) {
+      const breathAvg = R.avgDice(s.breath.dice, 0) * (R.monsterTakes(f.m, 100, s.breath.dmg, true).n / 100);
+      const turnAvg = (R.avgDice(s.dice, s.dmgBonus) + (s.sneakDice || 0) * 3.5) * s.attacks * 0.65;
+      if (breathAvg > turnAvg) c.action = 'breath';
+    }
+    if (settings && settings.autoPotion && hpPct < 0.3) {
+      const p = bestPotion(res, C.maxHp(s, res) - res.hp);
+      if (p) { c.action = 'potion'; c.potion = p; }
+    }
+    return c;
+  };
+  function bestPotion(res, missing) {
+    let best = null;
+    for (const p of R.POTIONS) {
+      if (!(res.potions[p.key] > 0)) continue;
+      best = p.key;
+      if (R.avgDice(p.dice, p.bonus) >= missing * 0.6) break;
+    }
+    return best;
+  }
+
+  C.runFight = (s, res, monster, settings) => {
+    const f = C.newFight(s, res, monster);
+    if (!f.heroFirst) { C.monsterTurn(f); f.events.length = 0; }
+    let guard = 0;
+    while (!f.over && guard++ < 200) {
+      C.heroTurn(f, C.idleChoice(f, settings));
+      f.events.length = 0;
+      if (f.over) break;
+      C.monsterTurn(f);
+      f.events.length = 0;
+    }
+    if (!f.over) { f.over = true; f.won = false; }
+    return f;
+  };
+
+  root.EFC = C;
+  if (typeof module !== 'undefined') module.exports = C;
+})(typeof window !== 'undefined' ? window : globalThis);
