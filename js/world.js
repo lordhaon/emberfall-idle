@@ -134,7 +134,8 @@
       if (t.step >= t.len) return arrive(sim);
       const z = area();
       const rareUp = t.hint > 0 || boosted('rare');
-      const odds = ODDS.map(([k, w]) => [k, k === 'rare' && rareUp ? w * HINT_MULT : w]);
+      const lucky = boosted('luck');   // Lucky Road, from a rest-skip ad
+      const odds = ODDS.map(([k, w]) => [k, (k === 'rare' && rareUp ? w * HINT_MULT : w) * (lucky && (k === 'chest' || k === 'item' || k === 'rare') ? 2 : 1)]);
       if (t.hint > 0) t.hint--;
       let kind = root.EF && root.EF.forceStep; if (kind) root.EF.forceStep = null;
       if (!kind) { let r = Math.random() * odds.reduce((a, o) => a + o[1], 0); for (const [k, w] of odds) { if ((r -= w) < 0) { kind = k; break; } } }
@@ -409,7 +410,7 @@
     }
     function boostText() {
       const s = S(), now = Date.now(), out = [];
-      for (const [k, n] of [['xp', '+50% XP'], ['gold', '+50% gold'], ['rare', 'rares 3×']]) if (s.boosts && s.boosts[k] > now) out.push(n + ' ' + Math.ceil((s.boosts[k] - now) / 60000) + 'm');
+      for (const [k, n] of [['xp', '+50% XP'], ['gold', '+50% gold'], ['rare', 'rares 3×'], ['luck', 'lucky road']]) if (s.boosts && s.boosts[k] > now) out.push(n + ' ' + Math.ceil((s.boosts[k] - now) / 60000) + 'm');
       return out.join(' · ');
     }
 
@@ -437,9 +438,10 @@
       }
       if (rest) {
         const sk = (s.skips && s.skips[rest.kind]) || 0;
-        h += '<div class="restbox">' + esc(rest.text) + (sk ? ' <button class="btn small" data-skip>Skip it (' + sk + ' left)</button>' : '') + '</div>';
+        h += '<div class="restbox">' + esc(rest.text) + (sk ? ' <button class="btn small" data-skip>Skip it (' + sk + ' left)</button>' : '') +
+          (api.adAvailable() ? ' <button class="btn small" data-adskip>▶ Watch an ad: skip + bonus</button>' : '') + '</div>';
       }
-      const bt = boostText(); if (bt) h += '<div class="restbox">🎟 Boosts: ' + esc(bt) + '</div>';
+      const bt = boostText(); if (bt) h += '<div class="restbox">✨ Boosts: ' + esc(bt) + '</div>';
       if (t.hold) h += '<div class="quest bonus"><b>' + esc(t.hold.m.name) + '</b> waits for your choice. <button class="btn small primary" data-hold>Choose</button></div>';
       if (t.offer) h += '<div class="quest"><b>Merchant:</b> ' + esc(t.offer.name) + ' for ' + fmt(t.offer.price) + 'g<div class="qr"><span class="muted">until the next town</span><span><button class="btn small" data-pass>Pass</button> <button class="btn small primary" data-buyoffer' + (s.gold < t.offer.price ? ' disabled' : '') + '>Buy</button></span></div></div>';
       if (t.help) h += '<div class="quest"><b>Farmer\'s request:</b> kill the next ' + t.help.need + ' monsters (' + t.help.have + '/' + t.help.need + ')</div>';
@@ -475,6 +477,7 @@
       p.querySelectorAll('[data-accept]').forEach((b) => b.onclick = () => accept(b.dataset.accept));
       p.querySelectorAll('[data-tbuy]').forEach((b) => b.onclick = () => buyToken(+b.dataset.tbuy));
       const sk = p.querySelector('[data-skip]'); if (sk) sk.onclick = () => api.skipRest();
+      const ad = p.querySelector('[data-adskip]'); if (ad) ad.onclick = () => api.adSkipRest();
     }
     function panelQuests() {
       const s = S(), q = s.quests;

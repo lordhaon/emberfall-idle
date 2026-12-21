@@ -300,6 +300,34 @@
     const k = S.rest.kind; if (!S.skips || !S.skips[k]) return;
     S.skips[k]--; S.rest.until = Date.now(); Wd.say('You use a ' + k + ' rest skip.', 'g');
   }
+  // a rewarded ad (always the player's choice) ends the rest at once, then a d4 picks a bonus
+  const AD_BONUS_MS = 10 * 60 * 1000;
+  const AD_BONUSES = [
+    ['Inspiration', 'advantage on your attack rolls for your next 3 fights'],
+    ['Fortune', '+50% XP and gold for 10 minutes'],
+    ['Lucky Road', 'chests, items and rares twice as likely for 10 minutes'],
+    ['Heroic Vigor', 'temporary hit points'],
+  ];
+  function adSkipRest() {
+    if (!S.rest || inFight() || !adAvailable()) return;
+    showAd('rest', (ok) => {
+      if (!ok) { toast('No reward this time'); return; }
+      if (!S.rest) return;
+      S.rest.until = Date.now(); finishRest();
+      if (S.rest) { S.rest.until = Date.now(); finishRest(); }   // a short rest that left you under 25% rolls into a long rest: skip that too
+      const roll = 1 + Math.floor(Math.random() * 4), [name, what] = AD_BONUSES[roll - 1];
+      const until = (k) => { S.boosts = S.boosts || {}; S.boosts[k] = Math.max(Date.now(), S.boosts[k] || 0) + AD_BONUS_MS; };
+      let detail = what;
+      if (roll === 1) S.res.inspired = 3;
+      else if (roll === 2) { until('xp'); until('gold'); }
+      else if (roll === 3) until('luck');
+      else { const t = 5 + 2 * S.level; S.res.tempHp = Math.max(S.res.tempHp || 0, t); detail = t + ' temporary hit points (they soak damage first, gone at your next long rest)'; }
+      Wd.say('Rested and ready. Bonus d4 = ' + roll + ': ' + name + ', ' + detail + '.', 'g');
+      sfx('buff');
+      modal('<h3>Rest skipped</h3><p>You are fully rested.</p><p>Bonus roll: d4 = <b>' + roll + '</b></p><p><b>' + esc(name) + '</b>: ' + esc(detail) + '.</p>', [{ text: 'Onward', primary: true }]);
+      save(); dirty = true;
+    });
+  }
   function breakCamp() { if (!S.rest) return; S.rest = null; Wd.say('You get up and move on, unrested.'); resume(); save(); }
   let restSec = -1;
   function tickRest() {
@@ -576,6 +604,8 @@
     if (s.rebuke) chips.push(['Rebuke', res.rebuke]);
     if (s.traits.relentless) chips.push(['Relentless', res.relentless]);
     chips.push(['HD ' + C.hitDice(res, s) + '/' + s.level, C.hitDice(res, s) > 0]);
+    if (res.inspired > 0) chips.push(['Inspired ×' + res.inspired, true]);
+    if (res.tempHp > 0) chips.push(['+' + res.tempHp + ' temp HP', true]);
     const pots = R.POTIONS.reduce((a, p) => a + (res.potions[p.key] || 0), 0);
     chips.push(['🧪 ' + pots, pots > 0]);
     $('chips').innerHTML = chips.map(([t, on]) => '<span class="chip' + (on ? ' on' : '') + '">' + esc(t) + '</span>').join('');
@@ -1013,7 +1043,7 @@
   // ---------- the world: zone maps and the quest board (js/world.js) ----------
   const Wd = window.EFWorld({
     R, C, FX, ZONES, VERSIONS, BOOK_NAMES, esc, fmt, rarSpan, toast, modal, addItem, dropItem, gainGold, gainXp, gotoTab, save,
-    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, BAG_MAX, sfx,
+    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, adSkipRest, adAvailable, BAG_MAX, sfx,
     dirty: () => { dirty = true; },
     setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
     onRoad: () => { resume(); dirty = true; },

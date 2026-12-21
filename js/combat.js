@@ -23,6 +23,7 @@
     res.relentless = s.traits.relentless ? 1 : 0;
     res.rebuke = s.rebuke ? 1 : 0;
     res.fightsSinceRest = 0;
+    res.tempHp = 0;   // 5e: temporary hit points end at a long rest
     return res;
   };
   // a short rest: spend hit dice (roll + CON each) until at 75% HP or out of dice; short-rest features come back.
@@ -45,7 +46,10 @@
     opts = opts || {};
     const heroInit = R.d20(0, s.traits.lucky).natural + s.mods.dex;
     const monInit = R.d20(0).natural + 1;
+    // Inspiration (from a rest-skip ad): advantage on your attack rolls, one fight used up each time
+    const inspired = res.inspired > 0; if (inspired) res.inspired--;
     return {
+      inspired,
       s, res, m: monster, boss: !!opts.boss, round: 1,
       heroFirst: heroInit >= monInit, heroInit, monInit,
       raging: false, reckless: false, dodging: false, shieldUp: false,
@@ -84,6 +88,7 @@
     const notes = [];
     if (n && f.raging && R.PHYSICAL.indexOf(type) >= 0) { n = Math.floor(n / 2); notes.push('rage halves it'); }
     else if (n && s.traits.resist.indexOf(type) >= 0) { n = Math.floor(n / 2); notes.push('resistant to ' + type); }
+    if (n && res.tempHp > 0) { const soak = Math.min(res.tempHp, n); res.tempHp -= soak; n -= soak; notes.push(soak + ' temp HP soaks it'); }
     res.hp = Math.max(0, res.hp - n);
     if (res.hp <= 0 && res.relentless > 0) {
       res.relentless--; res.hp = 1;
@@ -248,6 +253,7 @@
     }
     for (let i = 0; i < s.attacks && !m.dead; i++) {
       const a = R.heroAttack(s, f);
+      if (f.inspired) a.adv = Math.sign((a.adv || 0) + 1);
       if ((f.held && f.held.disadv) || f.frightened) a.adv = Math.sign((a.adv || 0) - 1);
       if (s.cantrips) a.dice = [[a.dice[0][0], s.cantrips.find((c) => c.name === label).die]];
       const sneak = s.cls === 'rogue' && s.sneakDice && !sneakUsed && a.adv > 0;
