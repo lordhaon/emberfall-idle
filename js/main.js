@@ -7,5 +7,14 @@ a.src = 'js/audio.js';
 document.body.appendChild(a);
 const w = document.createElement('script');
 w.src = 'js/world.js';
-w.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+// then tavern.js (the town tavern), then game.js
+w.onload = () => {
+  const t = document.createElement('script'); t.src = 'js/tavern.js';
+  t.onload = () => {   // then bag.js (bag space, food, exhaustion)
+    const b = document.createElement('script'); b.src = 'js/bag.js';
+    b.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+    document.body.appendChild(b);
+  };
+  document.body.appendChild(t);
+};
 document.body.appendChild(w);

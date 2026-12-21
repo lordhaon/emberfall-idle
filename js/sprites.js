@@ -141,6 +141,21 @@
     i_potion: { pal: { k: OUT, w: '#dfe8f0', r: '#e8433a', R: '#ff8a7a', n: '#8b5a2b' }, rows: [
       '....kkkk....', '....knnk....', '.....kk.....', '....kwwk....', '...kwrRwk...', '..kwrRrrwk..',
       '..krRrrrrk..', '..krrrrrrk..', '..krrrrrrk..', '...krrrrk...', '....kkkk....', '............'] },
+    i_gloves: { pal: { k: OUT, S: '#e2e8f0', s: '#94a3b8', d: '#5b6578' }, rows: [
+      '............', '..kk.kk.....', '.kSskSsk....', '.kSskSskkk..', '.kSssssskSk.', '.kSsssssssk.',
+      '.kSssssssk..', '..kssssssk..', '..kdddddk...', '..kSSSSSk...', '..kkkkkkk...', '............'] },
+    i_legs: { pal: { k: OUT, S: '#e2e8f0', s: '#94a3b8', d: '#5b6578' }, rows: [
+      '..kkkk.kkkk.', '..kSsk.kSsk.', '..kSsk.kSsk.', '..kSdk.kSdk.', '..kSsk.kSsk.', '..kSsk.kSsk.',
+      '..kSsk.kSsk.', '..kSdk.kSdk.', '.kSssk.kSssk', '.kkkkk.kkkkk', '............', '............'] },
+    i_earring: { pal: { k: OUT, y: '#ffd23a', Y: '#c99a1a', b: '#3aa0e8', B: '#8ad0ff' }, rows: [
+      '............', '.....kk.....', '.....kk.....', '....kyyk....', '...ky..yk...', '..ky....Yk..',
+      '..ky....Yk..', '...kY..Yk...', '....kbBk....', '....kbbk....', '.....kk.....', '............'] },
+    i_shirt: { pal: { k: OUT, w: '#e8dcc0', W: '#b8a888' }, rows: [
+      '............', '...kk..kk...', '..kwwkkwwk..', '.kwwwwwwwwk.', 'kwwwwwwwwwwk', 'kwkwwwwwwkwk',
+      'kk.kwwwwk.kk', '...kwwwwk...', '...kwwWwk...', '...kwwwwk...', '...kkkkkk...', '............'] },
+    i_pants: { pal: { k: OUT, n: '#5a6a8a', N: '#3a4a6a' }, rows: [
+      '............', '..kkkkkkkk..', '..kNnnnnnk..', '..knnnnnnk..', '..knnkknnk..', '..knk..knk..',
+      '..knk..knk..', '..knk..knk..', '..kNk..kNk..', '..kkk..kkk..', '............', '............'] },
     i_coin: { pal: { k: OUT, y: '#ffd23a', Y: '#c99a1a', w: '#fff3a0' }, rows: [
       '..kkkk..', '.kywyyk.', 'kywyyyYk', 'kyyyyyYk', 'kyyyyyYk', 'kyyyyYYk', '.kyYYYk.', '..kkkk..'] },
   };

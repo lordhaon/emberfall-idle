@@ -37,6 +37,7 @@
     gear: [{ rarity: 2, price: 6 }, { rarity: 3, price: 15 }],
     potion: [{ key: 'superior', n: 2, price: 2 }, { key: 'supreme', n: 1, price: 5 }],
     skip: [{ kind: 'short', price: 1, name: 'Short rest skip' }, { kind: 'long', price: 3, name: 'Long rest skip' }],
+    bag: { price: 5, name: '+3 bag slots (for good)' },
     boost: [{ key: 'xp', price: 3, name: '+50% XP for 30 min' }, { key: 'gold', price: 3, name: '+50% gold for 30 min' }, { key: 'rare', price: 3, name: 'Rares 3× as likely for 30 min' }],
   };
 
@@ -85,9 +86,19 @@
         s.travel = { at: reached[reached.length - 1], from: null, to: null, step: 0, len: 0, towns: reached, log: [], hint: 0, offer: null, help: null, hold: null };
         say('You stand in the town of ' + ZONES[s.travel.at].name + '. Pick a road on the Map.', 'h');
       }
+      places();
       daily();
     }
     const T = () => S().travel;
+    // places found: towns, roads walked, landmarks (where events happened) and lairs (where rares and bosses waited)
+    function places() {
+      const s = S();
+      if (!s.places) {
+        s.places = { towns: {}, roads: {}, marks: {}, lairs: {} };
+        for (const z of (s.travel ? s.travel.towns : [])) s.places.towns[z] = { first: null, visits: 0 };   // known before places were kept
+      }
+      return s.places;
+    }
     const sfx = (n) => api.sfx && api.sfx(n);
     // cat: the journal page a line belongs on (road, fight, loot, npc); without one, monster lines go to fights
     let sayCat = null;
@@ -120,7 +131,7 @@
     const WANDER_DC = 12;
     function wander() {
       const t = T(); if (t.at == null || api.restInfo()) return;
-      const st = stats(), bonus = st.mods.wis, r = R.d20(0, st.traits.lucky), total = r.natural + bonus;
+      const st = stats(), bonus = st.mods.wis, r = R.d20(st.checkAdv || 0, st.traits.lucky), total = r.natural + bonus;
       const fresh = [0, 1, 2, 3].filter((z) => allowed(z) && t.towns.indexOf(z) < 0);
       const roll = 'Survival (WIS): d20 ' + r.natural + (bonus >= 0 ? ' +' : ' ') + bonus + ' = ' + total + ' vs DC ' + WANDER_DC + '.';
       let to, line;
@@ -139,7 +150,9 @@
       const z = area();
       const rareUp = t.hint > 0 || boosted('rare');
       const lucky = boosted('luck');   // Lucky Road, from a rest-skip ad
-      const odds = ODDS.map(([k, w]) => [k, (k === 'rare' && rareUp ? w * HINT_MULT : w) * (lucky && (k === 'chest' || k === 'item' || k === 'rare') ? 2 : 1)]);
+      const bossUp = t.bossHint > 0;   // a tavern rumor: the area's boss walks the roads
+      const odds = ODDS.map(([k, w]) => [k, (k === 'rare' && rareUp ? w * HINT_MULT : w) * (lucky && (k === 'chest' || k === 'item' || k === 'rare') ? 2 : 1) * (k === 'boss' && bossUp ? 4 : 1)]);
+      if (t.bossHint > 0) t.bossHint--;
       if (t.hint > 0) t.hint--;
       let kind = root.EF && root.EF.forceStep; if (kind) root.EF.forceStep = null;
       if (!kind) { let r = Math.random() * odds.reduce((a, o) => a + o[1], 0); for (const [k, w] of odds) { if ((r -= w) < 0) { kind = k; break; } } }
@@ -161,9 +174,17 @@
       return m;
     }
     // a boss or rare waits for your choice: fight it yourself, let the hero fight, or avoid it
-    function holdFor(m, kind) { if (api.noteBeast) api.noteBeast(m); T().hold = { m, kind }; api.save(); return { hold: m, kind }; }
+    function holdFor(m, kind) {
+      if (api.noteBeast) api.noteBeast(m);
+      const lr = places().lairs, l = lr[m.name] || (lr[m.name] = { z: area(), kind, met: 0, beaten: 0, first: Date.now() }); l.met++; T().hold = { m, kind }; api.save(); return { hold: m, kind }; }
     function arrive(sim) {
-      const t = T(), z = t.to;
+      const t = T(), z = t.to, from = t.from, len = t.len, p = places();
+      const tw = p.towns[z] || (p.towns[z] = { first: Date.now(), visits: 0 }); tw.visits++;
+      if (from != null) {
+        const key = Math.min(from, z) + '-' + Math.max(from, z);
+        const rd = p.roads[key] || (p.roads[key] = { a: Math.min(from, z), b: Math.max(from, z), walked: 0, min: len, max: len });
+        rd.walked++; rd.min = Math.min(rd.min, len); rd.max = Math.max(rd.max, len);
+      }
       t.at = z; t.from = null; t.to = null; t.step = 0; t.len = 0; t.offer = null; t.wander = false;
       const isNew = t.towns.indexOf(z) < 0;
       if (isNew) t.towns.push(z);
@@ -175,8 +196,11 @@
     // ---------- events: DC 10 + 2 per area ----------
     function event(z, sim) {
       const s = S(), st = stats(), ev = pick(EVENTS), dc = 10 + z * 2, cr = R.stageCrIndex(zoneTop(z)), ref = R.makeMonster(cr, {});
+      const mk = places().marks, mkey = ev.name + '|' + z;
+      if (!mk[mkey]) mk[mkey] = { name: ev.name, z, found: 0, first: Date.now() };
+      mk[mkey].found++;
       const bonus = ev.save ? R.heroSave(st, ev.ab) : st.mods[ev.ab];
-      const r = R.d20(0, st.traits.lucky), total = r.natural + bonus;
+      const r = R.d20(ev.save ? (st.exhausted3 ? -1 : 0) : (st.checkAdv || 0), st.traits.lucky), total = r.natural + bonus;
       let line = ev.name + ': ' + ev.text + ' ' + ABN[ev.ab] + (ev.save ? ' save' : ' check') + ': d20 ' + r.natural + (bonus >= 0 ? ' +' : ' ') + bonus + ' = ' + total + ' vs DC ' + dc + '. ';
       let cls = 'g';
       if (total >= dc) {
@@ -204,6 +228,7 @@
       const r = Math.random();
       if (!sim) sfx(r < 0.8 ? 'coin' : 'item');
       if (r < 0.5) { const g = Math.round(ref.gold * rint(1, 3)); api.gainGold(g); if (!sim) say('Something glints in the dirt: a lost purse, +' + fmt(g) + ' gold.', 'g', 'loot'); return null; }
+      if (r < 0.65) { const k = pick(['rations', 'rations', 'rations', 'stew', 'sausage', 'boar', 'cake']), n = k === 'rations' ? rint(2, 5) : 1; api.addFood(k, n); if (!sim) say('You find ' + (n > 1 ? n + ' ' : 'a ') + api.foodName(k) + ' in an abandoned pack.', 'g', 'loot'); return null; }
       if (r < 0.8) { const k = potionKey(z); s.res.potions[k] = (s.res.potions[k] || 0) + 1; if (!sim) say('You find a ' + potionName(k) + ', still corked.', 'g', 'loot'); return null; }
       const it = api.dropItem(cr, false), kept = api.addItem(it, true);
       if (!sim) say('Half buried by the path: ' + it.name + (kept === 'sold' ? ' (sold: bag full or auto-sell)' : '') + '.', 'g', 'loot');
@@ -299,7 +324,7 @@
       const q = S().quests, d = today();
       if (q.day === d) return false;
       q.day = d;
-      q.log = q.log.filter((x) => x.done && !x.claimed);
+      q.log = q.log.filter((x) => x.personal || (x.done && !x.claimed));   // personal (tavern) quests stay until done
       q.board = makeBoard(d);
       return true;
     }
@@ -349,6 +374,7 @@
       if (r.potions) { s.res.potions[r.potionKey] = (s.res.potions[r.potionKey] || 0) + r.potions; parts.push(r.potions + ' × ' + potionName(r.potionKey)); }
       if (r.gear) { const it = R.makeItem(R.lootRarity(r.cr, q.bonus), null, null, r.cr); const kept = api.addItem(it, true); parts.push(api.rarSpan(it) + (kept === 'sold' ? ' (bag full, sold)' : '')); }
       s.quests.log = s.quests.log.filter((x) => !x.claimed);
+      if (q.personal && api.onQuestClaimed) api.onQuestClaimed(q);
       sfx('quest');
       api.modal('<h3>Quest complete</h3><p><b>' + esc(q.title) + '</b></p><p>' + parts.join('<br>') + '</p>', [{ text: 'OK', primary: true }]);
       api.dirty(); api.save();
@@ -357,6 +383,7 @@
     // a monster died (idle fight, hand fight, offline)
     function onKill(m, sim) {
       const s = S(); if (!s || !s.quests) return;
+      if ((m.boss || m.rare) && s.places && s.places.lairs[m.name]) s.places.lairs[m.name].beaten++;
       const group = groupOf(m.type), z = area();
       for (const q of s.quests.log) {
         if (q.done || q.claimed) continue;
@@ -380,10 +407,11 @@
       const rnd = rngOf('tokens:' + d + ':' + (s.name || '')), p = (a) => a[Math.floor(rnd() * a.length)];
       const zs = openZones(), cr = R.stageCrIndex(zoneTop(zs[zs.length - 1]));
       const offers = [];
-      for (let i = 0; i < 2; i++) { const g = p(TOKEN_POOL.gear), slot = p(R.SLOTS); offers.push({ type: 'gear', price: g.price, item: R.makeItem(g.rarity, slot, null, cr) }); }
+      for (let i = 0; i < 2; i++) { const g = p(TOKEN_POOL.gear), slot = p(R.ITEM_KINDS); offers.push({ type: 'gear', price: g.price, item: R.makeItem(g.rarity, slot, null, cr) }); }
       const po = p(TOKEN_POOL.potion); offers.push({ type: 'potion', price: po.price, key: po.key, n: po.n });
       const sk = p(TOKEN_POOL.skip); offers.push({ type: 'skip', price: sk.price, kind: sk.kind, name: sk.name });
       const bo = p(TOKEN_POOL.boost); offers.push({ type: 'boost', price: bo.price, key: bo.key, name: bo.name });
+      if (rnd() < 0.5) offers.push({ type: 'bag', price: TOKEN_POOL.bag.price, name: TOKEN_POOL.bag.name });   // a bigger bag, some days
       offers.forEach((o, i) => { o.id = i; o.sold = false; });
       s.tshop = { day: d, offers };
       return s.tshop;
@@ -392,11 +420,12 @@
     function buyToken(id) {
       const s = S(), o = tokenShop().offers[id];
       if (!o || o.sold || s.tokens < o.price || T().at == null) return;
-      if (o.type === 'gear' && s.bag.length >= api.BAG_MAX) { api.toast('Your bag is full'); return; }
+      if (o.type === 'gear' && api.bagFull()) { api.toast('Your bag is full'); return; }
       s.tokens -= o.price; o.sold = true;
       if (o.type === 'gear') api.addItem(o.item, true);
       else if (o.type === 'potion') s.res.potions[o.key] = (s.res.potions[o.key] || 0) + o.n;
       else if (o.type === 'skip') { s.skips = s.skips || { short: 0, long: 0 }; s.skips[o.kind]++; }
+      else if (o.type === 'bag') api.bagTokenUp();
       else if (o.type === 'boost') { s.boosts = s.boosts || {}; s.boosts[o.key] = Math.max(Date.now(), s.boosts[o.key] || 0) + BOOST_MS; }
       say('Token shop: you trade ' + o.price + ' token' + (o.price > 1 ? 's' : '') + ' for ' + offerName(o) + '.', 'g', 'loot');
       api.toast('🎟 ' + esc(offerName(o))); sfx('buy'); api.save();
@@ -451,7 +480,8 @@
       if (t.help) h += '<div class="quest"><b>Farmer\'s request:</b> kill the next ' + t.help.need + ' monsters (' + t.help.have + '/' + t.help.need + ')</div>';
       const btns = [];
       if (t.at != null) {
-        if (!rest) btns.push('<button class="btn" data-camp>Rest at the inn<small>long rest, 16 min</small></button>');
+        btns.push('<button class="btn primary" data-tavern>🍺 ' + esc(api.tavernName(t.at)) + '<small>the tavern: people, drinks, dice</small></button>');
+        if (!rest) btns.push('<button class="btn" data-camp>Rest at the inn<small>long rest, ' + api.innMinutes() + ' min</small></button>');
         btns.push('<button class="btn" data-shop>Shop<small>potions and gear</small></button>');
       } else if (!rest && !t.hold) btns.push('<button class="btn" data-camp>Make camp<small>long rest, 16 min</small></button>');
       if (rest) btns.push('<button class="btn" data-breakcamp>' + (rest.kind === 'short' ? 'Stop resting' : t.at != null ? 'Leave the inn' : 'Break camp') + '<small>now, without the rest</small></button>');
@@ -475,9 +505,23 @@
     function journalHtml() {
       let h = '<h4>Journal</h4><div class="subtabs">' + JPAGES.map(([k, n]) => '<button data-jpage="' + k + '"' + (k === jpage ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div>';
       if (jpage === 'beasts') return h + bestiaryHtml();
+      if (jpage === 'road') h += placesHtml();
       const lines = T().log.filter((l) => jpage === 'all' || catOf(l) === jpage).slice(-40).reverse();
       if (!lines.length) return h + '<p class="muted">Nothing here yet.</p>';
       return h + '<div class="journal">' + lines.map((l) => '<div class="' + l.c + '">' + esc(l.t) + '</div>').join('') + '</div>';
+    }
+    // the Road page opens with the places found, each kind folded away until tapped
+    const placesOpen = { Towns: true };
+    function placesHtml() {
+      const p = places(), day = (ms) => ms ? new Date(ms).toLocaleDateString() : 'before records';
+      const sec = (title, rows) => '<details class="places" data-sec="' + title + '"' + (placesOpen[title] ? ' open' : '') + '><summary>' + title + ' (' + rows.length + ')</summary>' +
+        (rows.length ? rows.join('') : '<p class="muted">None yet.</p>') + '</details>';
+      const row = (a, b) => '<div class="row"><span>' + a + '</span><span class="muted">' + b + '</span></div>';
+      const towns = Object.keys(p.towns).map(Number).sort().map((z) => row('🏘 ' + esc(ZONES[z].name) + ' <span class="muted">level ' + TOWN_LEVEL[z] + '+</span>', 'visits ' + p.towns[z].visits + ' · found ' + day(p.towns[z].first)));
+      const roads = Object.values(p.roads).map((r) => row('🛤 ' + esc(ZONES[r.a].name) + (r.a === r.b ? ' (a loop)' : ' ↔ ' + esc(ZONES[r.b].name)), 'walked ' + r.walked + ' · ' + (r.min === r.max ? r.min : r.min + '–' + r.max) + ' steps'));
+      const marks = Object.values(p.marks).sort((a, b) => a.z - b.z).map((m) => row('📍 ' + esc(m.name) + ' <span class="muted">' + esc(ZONES[m.z].name) + '</span>', 'found ' + m.found + '×'));
+      const lairs = Object.keys(p.lairs).map((n) => { const l = p.lairs[n]; return row((l.kind === 'boss' ? '💀 ' : '⭐ ') + esc(n) + ' <span class="muted">' + esc(ZONES[l.z].name) + '</span>', 'beaten ' + l.beaten + ' / met ' + l.met); });
+      return '<div class="placebox">' + sec('Towns', towns) + sec('Roads', roads) + sec('Landmarks', marks) + sec('Lairs', lairs) + '</div><h4>Road log</h4>';
     }
     function bestiaryHtml() {
       const b = S().bestiary || {}, names = Object.keys(b).sort((x, y) => b[y].killed - b[x].killed || b[y].seen - b[x].seen);
@@ -485,11 +529,13 @@
       return '<p class="muted">' + names.length + (names.length === 1 ? ' kind' : ' kinds') + ' met</p>' + names.map((n) => '<div class="row"><span>' + esc(n) + ' <span class="muted">CR ' + esc(String(b[n].cr)) + '</span></span><span class="muted">met ' + b[n].seen + ' · <b style="color:var(--text)">killed ' + b[n].killed + '</b></span></div>').join('');
     }
     function bindMap(p) {
+      p.querySelectorAll('details[data-sec]').forEach((d) => d.ontoggle = () => { placesOpen[d.dataset.sec] = d.open; });
       p.querySelectorAll('[data-jpage]').forEach((b) => b.onclick = () => { jpage = b.dataset.jpage; api.dirty(); });
       p.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => travelTo(+b.dataset.go));
       const w = p.querySelector('[data-wander]'); if (w) w.onclick = wander;
       const c = p.querySelector('[data-camp]'); if (c) c.onclick = () => api.camp();
       const bc = p.querySelector('[data-breakcamp]'); if (bc) bc.onclick = () => api.breakCamp();
+      const tv = p.querySelector('[data-tavern]'); if (tv) tv.onclick = () => api.openTavern();
       const sh = p.querySelector('[data-shop]'); if (sh) sh.onclick = () => api.gotoTab('shop');
       const ho = p.querySelector('[data-hold]'); if (ho) ho.onclick = () => api.askHold();
       const bo = p.querySelector('[data-buyoffer]'); if (bo) bo.onclick = buyOffer;
@@ -510,6 +556,6 @@
     }
     function bindQuests(p) { p.querySelectorAll('[data-claim]').forEach((b) => b.onclick = () => claim(b.dataset.claim)); }
 
-    return { ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, panelQuests, bindQuests, allowed, TOWN_LEVEL };
+    return { ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, panelQuests, bindQuests, allowed, makeQuest, TOWN_LEVEL };
   };
 })(window);

@@ -47,10 +47,13 @@
   const lookSpec = () => {
     const g = {};
     for (const sl of R.SLOTS) if (S.equip[sl]) g[sl] = { base: S.equip[sl].base, rarity: S.equip[sl].rarity };
+    // the picture knows one ring, and a shield in the off-hand; an off-hand weapon is drawn as one
+    g.ring = g.ring1 || g.ring2;
+    if (S.equip.offhand && S.equip.offhand.slot === 'weapon') { g.offWeapon = g.offhand; delete g.offhand; }
     const sub = S.race === 'dragonborn' && R.RACES.dragonborn.sub[S.sub];
     return { race: S.race, sub: S.sub, cls: S.cls, scale: sub ? sub.color : undefined, gear: g };
   };
-  const recalc = () => { stats = R.heroStats(hero()); if (S.res.hp > stats.maxHp) S.res.hp = stats.maxHp; FX.setHero(lookSpec()); };
+  const recalc = () => { stats = Bg.applyTo(R.heroStats(hero())); if (S.res.hp > stats.maxHp) S.res.hp = stats.maxHp; FX.setHero(lookSpec()); };
 
   function newSave(name, cls, race, sub, scores) {
     const s = {
@@ -91,8 +94,13 @@
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { /* storage full or blocked */ }
   }
   window.emberfallSave = save;
+  const t2s = (t) => (t ? migrate(JSON.parse(t)) : null);
   function load() {
-    try { const t = localStorage.getItem(SAVE_KEY); return t ? migrate(JSON.parse(t)) : null; } catch (e) { return null; }
+    try {
+      const s = t2s(localStorage.getItem(SAVE_KEY));
+      if (s && s.equip && s.equip.ring) { if (!s.equip.ring1) s.equip.ring1 = s.equip.ring; else s.bag.push(s.equip.ring); delete s.equip.ring; }   // one ring slot became two
+      return s;
+    } catch (e) { return null; }
   }
 
   // ---------- helpers ----------
@@ -146,7 +154,7 @@
 
   // ---------- rewards ----------
   function gainXp(n) {
-    n = Math.round(n * boost('xp'));
+    n = Math.round(n * boost('xp') * Bg.xpMult());
     if (S.level >= R.MAX_LEVEL) { S.xp += n; return; }
     S.xp += n;
     const L = R.levelForXp(S.xp);
@@ -164,7 +172,7 @@
   function gainGold(n) { S.gold += Math.round(n * (1 + (stats.gold || 0) / 100) * boost('gold')); }
   // add an item to the bag, or sell it if auto-sell says so or the bag is full; returns 'kept' or 'sold'
   function addItem(it, quiet) {
-    if (it.rarity <= S.settings.autoSell || S.bag.length >= BAG_MAX) { S.gold += it.value; if (!quiet) toast('Sold ' + rarSpan(it) + ' +' + it.value + 'g'); return 'sold'; }
+    if (it.rarity <= S.settings.autoSell || Bg.full()) { S.gold += it.value; if (!quiet) toast('Sold ' + rarSpan(it) + ' +' + it.value + 'g'); return 'sold'; }
     S.bag.push(it); dirty = true;
     if (!quiet) { toast('Found ' + rarSpan(it)); sfx('item'); }
     return 'kept';
@@ -193,6 +201,7 @@
   function enterTown() { FX.setMonster(null); showZone(); setPhase('town', ZONES[S.travel.at].name); dirty = true; }
   function doStep() {
     const r = Wd.rollStep(false);
+    if (!r || !r.arrived) Bg.roadStep(false);
     sfx('step');
     showZone(); dirty = true;
     if (!r) { if (!checkRest()) setPhase('road'); return; }
@@ -246,6 +255,7 @@
     let it = null, kept = null;
     if (m.boss || m.rare || Math.random() < R.DROP_CHANCE) { it = dropItem(m.crIndex, !!(m.boss || m.rare)); kept = addItem(it, true); }
     Wd.onKill(m);
+    Bg.holdingDrop(m);
     Wd.say(m.name + ' defeated: +' + fmt(xp) + ' XP, +' + fmt(S.gold - g0) + ' gold' + (it ? ', ' + it.name + (kept === 'sold' ? ' (sold)' : '') : '') + '.', 'g', 'fight');
     if (it && kept === 'kept' && !m.boss && !m.rare) { toast('Found ' + rarSpan(it)); sfx('item'); }
     return { xp, gold: S.gold - g0, it, kept };
@@ -284,18 +294,23 @@
     return true;
   }
   function startRest(kind, at, sim) {
-    S.rest = { kind, until: (at || Date.now()) + (kind === 'short' ? SHORT_REST_MS : LONG_REST_MS) };
+    const stew = Bg.restStart();   // a Camp Stew, if you carry one
+    const longMs = LONG_REST_MS * (S.travel.at != null ? Tv.innMult() : 1) * (stew ? 0.75 : 1);   // a Trusted barkeep's room is quicker
+    S.rest = { kind, stew, until: (at || Date.now()) + (kind === 'short' ? SHORT_REST_MS : longMs) };
     if (sim) return;
-    Wd.say(kind === 'short' ? 'Wounded, you sit down by the road to bind your wounds (short rest, 2 minutes).' : S.travel.at != null ? 'You take a room at the inn (long rest, 16 minutes).' : 'You make camp (long rest, 16 minutes).', 'h');
+    const mins = Math.round(longMs / 60000);
+    Wd.say((kind === 'short' ? 'Wounded, you sit down by the road to bind your wounds (short rest, 2 minutes).' : S.travel.at != null ? 'You take a room at the inn (long rest, ' + mins + ' minutes).' : 'You make camp (long rest, ' + mins + ' minutes).') + (stew ? ' You eat a camp stew.' : ''), 'h');
     B.m = null; FX.setMonster(null); setPhase('camp', restText()); save(); dirty = true;
   }
   function finishRest(sim) {
     const r = S.rest; S.rest = null;
     if (r.kind === 'short') {
       const rolls = C.shortRest(S.res, stats);
+      Bg.restEnd('short', r.stew, sim);
       if (!sim) Wd.say('Short rest over: ' + (rolls.length ? 'hit dice [' + rolls.join(', ') + '] +CON each' : 'no hit dice left') + ', now ' + S.res.hp + ' HP.', 'g');
       if (below()) { startRest('long', r.until, sim); return; }
     } else {
+      Bg.restEnd('long', r.stew, sim); recalc();
       C.longRest(S.res, stats);
       if (!sim) Wd.say('Long rest over: hit points, spells and abilities restored.', 'g');
     }
@@ -438,7 +453,7 @@
     if (B.phase === 'road') {
       if (S.travel.at != null) { enterTown(); return; }
       if (S.travel.hold) { holdUp(); return; }
-      if (B.t >= STEP_SECONDS) doStep();
+      if (B.t >= STEP_SECONDS * (stats.slow ? 2 : 1)) doStep();   // exhaustion 2: half speed
     } else if (B.phase === 'walk') {
       if (B.t >= 1.0) startFight();
     } else if (B.phase === 'fight') {
@@ -548,7 +563,7 @@
       add('Auto Shield', BF.autoShield ? 'ON: +5 AC reaction' : 'OFF', () => { BF.autoShield = !BF.autoShield; renderBossActions(); }, { sel: BF.autoShield, free: true });
     } else {
       const n = s.attacks > 1 ? s.attacks + ' attacks' : '1 attack';
-      add(s.cls === 'rogue' ? 'Steady Aim + Attack' : 'Attack', n + ', ' + R.diceText(s.dice, s.dmgBonus + (f.raging ? s.rageDmg : 0)) + (s.cls === 'rogue' && s.sneakDice ? ' +' + s.sneakDice + 'd6 sneak' : ''), () => bossAct('attack'));
+      add(s.cls === 'rogue' && !s.offhand ? 'Steady Aim + Attack' : 'Attack', n + ', ' + R.diceText(s.dice, s.dmgBonus + (f.raging ? s.rageDmg : 0)) + (s.cls === 'rogue' && s.sneakDice && !s.offhand ? ' +' + s.sneakDice + 'd6 sneak' : '') + (s.offhand && !s.cantrips ? ' + off-hand' : ''), () => bossAct('attack'));
       if (s.cantrip) add('Fire Bolt', R.diceText(s.cantrip.dice, 0) + ' fire (High Elf)', () => bossAct('cantrip'));
     }
     if (s.breath) add('Breath Weapon', res.breath ? R.diceText(s.breath.dice, 0) + ' ' + s.breath.dmg + ', ' + s.breath.save.toUpperCase() + ' save DC ' + s.breath.dc : 'used (short rest)', () => bossAct('breath'), { disabled: !res.breath });
@@ -616,6 +631,9 @@
     chips.push(['🎲', C.hitDice(res, s), 'Hit dice ' + C.hitDice(res, s) + '/' + s.level]);
     if (res.inspired > 0) chips.push(['🌟', res.inspired, 'Inspiration: advantage for ' + res.inspired + ' more fight' + (res.inspired > 1 ? 's' : '')]);
     if (res.tempHp > 0) chips.push(['💙', res.tempHp, res.tempHp + ' temporary hit points']);
+    if (S.exhaust) chips.push(['😫', S.exhaust, 'Exhaustion ' + S.exhaust + ': eat a ration on a long rest to lift a level']);
+    if (stats.fedHit || Bg.xpMult() > 1) chips.push(['🍖', 1, 'Well fed']);
+    chips.push(['🍞', S.food ? S.food.rations : 0, 'Rations: one per 50 road steps']);
     const pots = R.POTIONS.reduce((a, p) => a + (res.potions[p.key] || 0), 0);
     chips.push(['🧪', pots, 'Healing potions']);
     $('chips').innerHTML = chips.map(([i, n, tip]) => '<span class="chip' + (n ? ' on' : '') + '" data-tip="' + esc(tip) + '">' + i + (n === 1 && tip.indexOf('potion') < 0 && i !== '🎲' ? '' : n) + '</span>').join('');
@@ -632,11 +650,11 @@
     if (on && !d) b.insertAdjacentHTML('beforeend', '<span class="dot"></span>'); else if (!on && d) d.remove();
   }
   $('chips').onclick = (e) => { const c = e.target.closest('.chip'); if (c) toast(c.dataset.tip); };
-  let tab = 'hero', heroSub = 'hero', lastPanel = '';
+  let tab = 'hero', heroSub = 'hero', lastPanel = '', tavernOpen = false, buffWas = '';
   const questReady = () => !!(S.quests && S.quests.log.some((q) => q.done && !q.claimed));
   // the Hero tab holds three pages: the hero, gear and quests
   function heroTabs() {
-    const subs = [['hero', 'Hero', S.pendingAsi], ['gear', 'Gear', false], ['quests', 'Quests', questReady()]];
+    const subs = [['hero', 'Hero', S.pendingAsi], ['gear', 'Gear', false], ['bag', 'Bag', !S.food || !S.food.rations], ['quests', 'Quests', questReady()]];
     return '<div class="subtabs">' + subs.map(([k, n, dot]) => '<button data-sub="' + k + '"' + (k === heroSub ? ' class="on"' : '') + '>' + n + (dot ? ' <span class="sdot"></span>' : '') + '</button>').join('') + '</div>';
   }
   function partyPanel() {
@@ -647,20 +665,21 @@
   function renderPanel() {
     dirty = false;
     const p = $('panel');
-    const html = tab === 'hero' ? heroTabs() + (heroSub === 'gear' ? gearPanel() : heroSub === 'quests' ? Wd.panelQuests() : heroPanel())
-      : tab === 'party' ? partyPanel() : tab === 'map' ? Wd.panelMap() : tab === 'shop' ? shopPanel() : menuPanel();
+    const html = tab === 'hero' ? heroTabs() + (heroSub === 'gear' ? gearPanel() : heroSub === 'bag' ? bagPanel() : heroSub === 'quests' ? Wd.panelQuests() : heroPanel())
+      : tab === 'party' ? partyPanel() : tab === 'map' ? (tavernOpen && S.travel.at != null ? Tv.html() : (tavernOpen = false, Wd.panelMap())) : tab === 'shop' ? shopPanel() : menuPanel();
     if (html === lastPanel) return;
     lastPanel = html;
     p.innerHTML = html;
     bindPanel();
     p.querySelectorAll('[data-sub]').forEach((b) => b.onclick = () => { heroSub = b.dataset.sub; renderPanel(); });
     if (tab === 'hero' && heroSub === 'quests') Wd.bindQuests(p);
-    if (tab === 'map') Wd.bindMap(p);
+    if (tab === 'map') { if (tavernOpen) Tv.bind(p); else Wd.bindMap(p); }
   }
   const avgTurn = (s) => {
     let per = R.avgDice(s.dice, s.dmgBonus) + (s.fireDice ? s.fireDice * 3.5 : 0);
     let t = per * s.attacks;
-    if (s.cls === 'rogue') t += (s.sneakDice || 0) * 3.5;
+    if (s.cls === 'rogue' && !s.offhand) t += (s.sneakDice || 0) * 3.5;
+    if (s.offhand && !s.cantrips) t += R.avgDice(s.offhand.dice, s.offhand.dmgBonus) + (s.offhand.fireDice || 0) * 3.5;
     return Math.round(t * 10) / 10;
   };
   function traitList(s) {
@@ -690,6 +709,7 @@
     const rows = [
       ['Race', R.raceLabel(S.race, S.sub)],
       ['Hit points', s.maxHp + ' (d' + s.hd + ' hit die)'], ['Armor Class', s.ac + ' · ' + s.armorName + (s.shield ? ' + shield' : '')], ['Proficiency', sign(s.prof)],
+      ...(s.offhand ? [['Off-hand', s.offhand.name + ': ' + sign(s.offhand.toHit) + ' to hit, ' + R.diceText(s.offhand.dice, s.offhand.dmgBonus) + ' ' + s.offhand.type + (s.cantrips ? ' (not with spells)' : ' (bonus action)')]] : []),
       [s.cls === 'wizard' ? 'Cantrips' : w.name, sign(s.toHit) + ' to hit, ' + R.diceText(s.dice.concat(s.fireDice ? [[s.fireDice, 6]] : []), s.dmgBonus) + (s.attacks > 1 ? ' × ' + s.attacks : '') + (s.cls === 'wizard' ? ' (Fire Bolt d10 / Ray of Frost d8)' : ' ' + w.type)],
       ['Average damage / turn', avgTurn(s) + (s.cls === 'rogue' && s.sneakDice ? ' (incl. ' + s.sneakDice + 'd6 Sneak Attack)' : '')],
     ];
@@ -723,19 +743,22 @@
   }
 
   function itemIcon(it, slot) {
-    slot = it ? it.slot : slot;
+    slot = it ? it.slot : R.POS_KIND[slot] || slot;
     if (slot === 'weapon') return FX.weaponIcon(it ? it.base : 'longsword', it ? it.rarity : 0, 32);
     if (slot === 'offhand') return FX.weaponIcon('shield', it ? it.rarity : 0, 32);
     return SP.url('i_' + slot, 4);
   }
   function cellHtml(it, attrs, label) {
-    if (!it) return '<div class="cell empty" ' + (attrs || '') + '><img src="' + itemIcon(null, label) + '" alt=""><span class="lbl">' + R.SLOT_NAMES[label] + '</span></div>';
+    if (!it) return '<div class="cell empty" ' + (attrs || '') + '><img src="' + itemIcon(null, label) + '" alt=""><span class="lbl">' + R.POS_NAMES[label] + '</span></div>';
     const up = isUpgrade(it) ? '<span class="up">▲</span>' : '', bad = R.canUse(S.cls, it) ? '<span class="up" style="color:var(--bad)">✕</span>' : '';
     return '<div class="cell" style="border-color:' + R.RARITIES[it.rarity].color + '" ' + (attrs || '') + '><img src="' + itemIcon(it) + '" alt="">' + (bad || up) + '</div>';
   }
   // the hero's numbers if this item were worn instead of what is in its slot
-  function withItem(it) {
-    const eq = Object.assign({}, S.equip); eq[it.slot] = it;
+  // where it would go: the first empty place it fits, else the first
+  const posOf = (it) => R.SLOTS.find((k) => S.equip[k] === it);
+  const defaultPos = (it) => { const ps = R.posFor(it); return it.slot === 'weapon' ? 'weapon' : ps.find((k) => !S.equip[k]) || ps[0]; };
+  function withItem(it, pos) {
+    const eq = Object.assign({}, S.equip); eq[pos || defaultPos(it)] = it;
     return R.heroStats({ cls: S.cls, race: S.race, sub: S.sub, level: S.level, scores: S.scores, equip: eq });
   }
   function compareKeys(a, b) {
@@ -743,7 +766,7 @@
       .concat(a.cls === 'wizard' ? [['Spell DC', a.spellDC, b.spellDC]] : []);
   }
   function isUpgrade(it) {
-    if (S.equip[it.slot] === it || R.canUse(S.cls, it)) return false;
+    if (posOf(it) || R.canUse(S.cls, it)) return false;
     const now = stats, then = withItem(it);
     const c = compareKeys(now, then);
     return c.some(([, x, y]) => y > x) && c.every(([, x, y]) => y >= x);
@@ -758,6 +781,7 @@
     }
     if (it.slot === 'armor') { const a = R.ARMOR[it.base]; return a ? a.name + ': ' + a.kind + ', AC ' + a.base + (a.kind === 'light' ? ' + DEX' : a.kind === 'medium' ? ' + DEX (max 2)' : '') : ''; }
     if (it.slot === 'offhand') return 'Shield: +2 AC (not with a two-handed weapon)';
+    if (it.slot === 'gloves' || it.slot === 'legs') return 'No armor of its own: the armor suit sets AC';
     if (it.slot === 'helm') return R.HELMS[it.base] || '';
     return '';
   }
@@ -767,17 +791,32 @@
     const p = keys.length ? keys.map((k) => R.PROP_TEXT[k](it.props[k])).join('<br>') : '<span class="muted">No magic</span>';
     return (b ? '<span class="muted">' + esc(b) + '</span><br>' : '') + p;
   }
+  // a body outline in the middle of the worn gear
+  const DOLL_SVG = '<svg class="sil" viewBox="0 0 60 120" aria-hidden="true"><circle cx="30" cy="13" r="9"/><path d="M18 26h24l8 30-6 2-6-22v28l4 46h-9l-3-38-3 38h-9l4-46v-28l-6 22-6-2z"/></svg>';
   function gearPanel() {
-    let h = (inFight() ? '<p class="lock">⚔ In a fight: gear is locked until it ends.</p>' : '') + '<h3>Equipped</h3><div class="slots">' + R.SLOTS.map((sl) => cellHtml(S.equip[sl], 'data-eq="' + sl + '"', sl)).join('') + '</div>';
-    h += '<div style="display:flex;justify-content:space-between;align-items:center"><h3>Bag ' + S.bag.length + '/' + BAG_MAX + '</h3>' +
-      '<button class="btn small" data-sellall>Sell all Common</button></div>';
+    let h = (inFight() ? '<p class="lock">⚔ In a fight: gear is locked until it ends.</p>' : '') + '<h3>Equipped</h3><div class="doll">' + DOLL_SVG + R.SLOTS.map((sl) => cellHtml(S.equip[sl], 'data-eq="' + sl + '"', sl)).join('') + '</div>';
+    if (stats.offIdle) h += '<p class="lock">Your off-hand weapon gives no attack: both weapons must be light.</p>';
+    const sorted = S.bag.map((it, i) => [it, i]).filter(([it]) => !R.canUse(S.cls, it)).sort((a, b) => b[0].rarity - a[0].rarity);
+    h += '<h3>Gear you can wear (' + sorted.length + ')</h3>';
+    h += '<div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">Nothing your class can use. Monsters drop gear now and then.</p>') + '</div>';
+    h += '<p class="muted">▲ = better on every number shown, worse on none. Everything you carry, and gear your class can\'t use, is in the Bag tab.</p>';
+    return h;
+  }
+  // the Bag of Holding: all gear, food, potions and quest items (js/bag.js does space and food)
+  function bagPanel() {
+    let h = Bg.headHtml();
     const sorted = S.bag.map((it, i) => [it, i]).sort((a, b) => b[0].rarity - a[0].rarity);
-    h += '<div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">Empty. Monsters drop gear now and then.</p>') + '</div>';
-    h += '<p class="muted">▲ = better on every number shown, worse on none. ✕ = your class can\'t use it.</p>';
+    h += '<div style="display:flex;justify-content:space-between;align-items:center"><h3>Gear (' + S.bag.length + ')</h3><button class="btn small" data-sellall>Sell all Common</button></div>';
+    h += '<div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">No gear.</p>') + '</div>';
+    h += '<p class="muted">✕ = your class can\'t use it.</p>';
+    const pots = R.POTIONS.filter((p) => S.res.potions[p.key]).map((p) => '<div class="row"><span><img class="coin" src="' + SP.url('i_potion', 2) + '"> ' + p.name + ' ×' + S.res.potions[p.key] + '<br><span class="muted">' + R.diceText(p.dice, p.bonus) + ' HP, drunk in a fight when you need it</span></span></div>').join('');
+    h += Bg.consumablesHtml(pots || '<p class="muted">No potions. The Shop sells them.</p>');
+    const qi = S.quests.log.filter((q) => q.kind === 'collect' && q.accepted && !q.claimed).map((q) => [q.title.replace('Collect: ', ''), Math.min(q.have, q.need), q.need]);
+    h += Bg.questItemsHtml(qi);
     return h;
   }
   function itemModal(it, from, idx) {
-    const eq = S.equip[it.slot];
+    const eq = S.equip[from === 'bag' ? defaultPos(it) : posOf(it)];
     let h = '<h3 style="color:' + R.RARITIES[it.rarity].color + '">' + esc(it.name) + '</h3><p class="muted">' + R.RARITIES[it.rarity].name + ' ' + R.SLOT_NAMES[it.slot] + ' · sells for ' + it.value + 'g</p><p>' + propsText(it) + '</p>';
     if (from === 'bag') {
       const why = R.canUse(S.cls, it);
@@ -790,26 +829,36 @@
         }).join('');
         if (it.slot === 'weapon') {
           if (!R.weaponProficient(S.cls, it.base) && S.cls !== 'wizard') h += '<p style="color:var(--bad)">Not proficient: no proficiency bonus to hit.</p>';
-          if (R.WEAPONS[it.base] && R.wHas(R.WEAPONS[it.base], '2') && S.equip.offhand) h += '<p class="muted">Two-handed: your shield won\'t count while you use it.</p>';
+          if (R.WEAPONS[it.base] && R.wHas(R.WEAPONS[it.base], '2') && S.equip.offhand) h += '<p class="muted">Two-handed: your ' + (S.equip.offhand.slot === 'weapon' ? 'off-hand weapon' : 'shield') + ' won\'t count while you use it.</p>';
+          if (R.posFor(it).length > 1) h += '<p class="muted">Light: it can go in your off-hand for an extra attack each turn (5e two-weapon fighting: a bonus action, no ability modifier to its damage). The numbers above are for your main hand.</p>';
         }
         if (it.slot === 'offhand' && S.equip.weapon && R.WEAPONS[S.equip.weapon.base] && R.wHas(R.WEAPONS[S.equip.weapon.base], '2')) h += '<p class="muted">Your weapon is two-handed: the shield won\'t count until you switch.</p>';
       }
       if (eq) h += '<p class="muted">Now wearing: ' + rarSpan(eq) + '<br>' + propsText(eq) + '</p>';
-      modal(h, [
+      const ps = R.posFor(it), btns = [
         { text: 'Sell +' + it.value + 'g', fn: () => { S.bag.splice(idx, 1); S.gold += it.value; dirty = true; } },
         { text: 'Close' },
-        { text: inFight() ? 'Locked (fight)' : 'Equip', primary: true, disabled: !!why || inFight(), fn: () => equip(idx) },
-      ]);
+      ];
+      if (ps.length === 1) btns.push({ text: inFight() ? 'Locked (fight)' : 'Equip', primary: true, disabled: !!why || inFight(), fn: () => equip(idx) });
+      else for (const pos of ps) {
+        const offWhy = pos === 'offhand' ? R.offhandWhy(S.equip.weapon, it) : '';
+        const label = it.slot === 'weapon' ? R.POS_NAMES[pos] : R.POS_NAMES[pos] + ' ' + pos.slice(-1) + (S.equip[pos] ? '' : ' (empty)');
+        btns.push({ text: inFight() ? 'Locked (fight)' : 'Equip: ' + label, primary: pos === defaultPos(it), disabled: !!why || !!offWhy || inFight(), fn: () => equip(idx, pos) });
+      }
+      if (ps.indexOf('offhand') >= 0) { const ow = R.offhandWhy(S.equip.weapon, it); if (ow) h += '<p class="muted">Off-hand: ' + esc(ow) + '.</p>'; }
+      modal(h, btns);
     } else {
-      modal(h, [{ text: 'Unequip', disabled: S.bag.length >= BAG_MAX || inFight(), fn: () => { S.bag.push(it); delete S.equip[it.slot]; recalc(); dirty = true; } }, { text: 'Close', primary: true }]);
+      modal(h, [{ text: 'Unequip', disabled: Bg.full() || inFight(), fn: () => { S.bag.push(it); delete S.equip[posOf(it)]; recalc(); dirty = true; } }, { text: 'Close', primary: true }]);
     }
   }
-  function equip(idx) {
+  function equip(idx, pos) {
     const it = S.bag[idx]; if (!it || R.canUse(S.cls, it) || inFight()) return;
-    const old = S.equip[it.slot];
+    pos = pos || defaultPos(it);
+    if (pos === 'offhand' && it.slot === 'weapon' && R.offhandWhy(S.equip.weapon, it)) return;
+    const old = S.equip[pos];
     S.bag.splice(idx, 1);
     if (old) S.bag.push(old);
-    S.equip[it.slot] = it; sfx('equip');
+    S.equip[pos] = it; sfx('equip');
     const hpWas = stats.maxHp; recalc();
     if (stats.maxHp > hpWas) S.res.hp += stats.maxHp - hpWas;
     dirty = true; save();
@@ -831,7 +880,7 @@
   }
   const restockCost = () => 25 * shopStage();
   function shopPanel() {
-    let h = '<h3>Potions</h3>';
+    let h = Bg.shopHtml() + '<h3>Potions</h3>';
     for (const p of R.POTIONS) {
       const n = S.res.potions[p.key] || 0;
       h += '<div class="row"><span><img class="coin" src="' + SP.url('i_potion', 2) + '"> ' + p.name + ' <span class="muted">' + R.diceText(p.dice, p.bonus) + ' HP · have ' + n + '</span></span>' +
@@ -841,7 +890,7 @@
     h += '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px"><h3>Gear</h3><button class="btn small" data-restock' + (S.gold < restockCost() ? ' disabled' : '') + '>Restock ' + fmt(restockCost()) + 'g</button></div>';
     S.shop.items.forEach((it, i) => {
       h += '<div class="row"><span style="display:flex;gap:8px;align-items:center"><span style="width:36px;flex:none">' + cellHtml(it) + '</span><span>' + rarSpan(it) + '<br><span class="muted">' + propsText(it) + '</span></span></span>' +
-        '<button class="btn small" data-buy="' + i + '"' + (S.gold < it.price || S.bag.length >= BAG_MAX ? ' disabled' : '') + '>' + fmt(it.price) + 'g</button></div>';
+        '<button class="btn small" data-buy="' + i + '"' + (S.gold < it.price || Bg.full() ? ' disabled' : '') + '>' + fmt(it.price) + 'g</button></div>';
     });
     if (!S.shop.items.length) h += '<p class="muted">Sold out. Restocks when you reach a town.</p>';
     return h;
@@ -877,6 +926,7 @@
       let g = 0; S.bag = S.bag.filter((it) => { if (it.rarity === 0) { g += it.value; return false; } return true; });
       if (g) toast('Sold commons for ' + g + 'g'); S.gold += g; dirty = true;
     };
+    Bg.bind(p);
     p.querySelectorAll('[data-pot]').forEach((b) => b.onclick = () => {
       const pt = R.POTIONS.find((x) => x.key === b.dataset.pot), n = +b.dataset.n;
       if (S.gold < pt.price * n) return;
@@ -884,7 +934,7 @@
     });
     p.querySelectorAll('[data-buy]').forEach((b) => b.onclick = () => {
       const i = +b.dataset.buy, it = S.shop.items[i];
-      if (!it || S.gold < it.price || S.bag.length >= BAG_MAX) return;
+      if (!it || S.gold < it.price || Bg.full()) return;
       sfx('buy'); S.gold -= it.price; S.shop.items.splice(i, 1); delete it.price; S.bag.push(it); toast('Bought ' + rarSpan(it)); dirty = true;
     });
     const rk = p.querySelector('[data-restock]'); if (rk) rk.onclick = () => { if (S.gold >= restockCost()) { S.gold -= restockCost(); restockShop(); } };
@@ -924,8 +974,9 @@
         t = Math.max(t, end); out.rests++; finishRest(true); continue;
       }
       if (S.travel.at != null || S.travel.hold) break;      // in town, or a boss or rare waits for you
-      t += STEP_SECONDS; out.steps++;
+      t += STEP_SECONDS * (stats.slow ? 2 : 1); out.steps++;
       const r = Wd.rollStep(sim);
+      if (!r || !r.arrived) { const ex = S.exhaust; Bg.roadStep(true); if (S.exhaust !== ex) { recalc(); out.exhaust = S.exhaust; } }
       if (r && r.fight) {
         const m = r.fight, f = C.runFight(stats, res, m, S.settings);
         noteBeast(m, f.won);
@@ -951,7 +1002,7 @@
     showOffline(out);
   }
   function gainXpQuiet(n) {
-    S.xp += Math.round(n * boost('xp'));
+    S.xp += Math.round(n * boost('xp') * Bg.xpMult());
     if (S.level >= R.MAX_LEVEL) return;
     const L = R.levelForXp(S.xp);
     if (L > S.level) { for (const a of R.ASI_LEVELS) if (a > S.level && a <= L) S.pendingAsi++; S.level = L; recalc(); }
@@ -1075,14 +1126,39 @@
   }
 
   // ---------- the world: zone maps and the quest board (js/world.js) ----------
+  // the Bag of Holding: space, food and exhaustion (js/bag.js)
+  const Bg = window.EFBag({
+    R, esc, fmt, toast, sfx, save,
+    S: () => S,
+    dirty: () => { dirty = true; },
+    say: (t, c, cat) => Wd.say(t, c, cat),
+    recalc: () => { recalc(); B.heroHpShown = Math.min(B.heroHpShown, S.res.hp); dirty = true; },
+    maxHp: () => C.maxHp(stats, S.res),
+    inFight: () => inFight(),
+  });
   const Wd = window.EFWorld({
     R, C, FX, ZONES, VERSIONS, BOOK_NAMES, esc, fmt, rarSpan, toast, modal, addItem, dropItem, gainGold, gainXp, gotoTab, save,
-    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, adSkipRest, noteBeast, adAvailable, BAG_MAX, sfx,
+    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, adSkipRest, noteBeast, adAvailable, BAG_MAX, sfx, bagFull: () => Bg.full(), bagTokenUp: () => Bg.tokenUpgrade(), addFood: (k, n) => Bg.addFood(k, n), foodName: (k) => Bg.FOODS[k].name,
     dirty: () => { dirty = true; },
+    openTavern: () => { tavernOpen = true; lastPanel = ''; dirty = true; },
+    tavernName: (z) => Tv.name(z),
+    innMinutes: () => Math.round(LONG_REST_MS * Tv.innMult() / 60000),
+    onQuestClaimed: (q) => Tv.onQuestClaimed(q),
     setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
     onRoad: () => { resume(); dirty = true; },
     onTown: (z, isNew, sim) => { restockShop(true); if (!sim) { sfx('town'); toast((isNew ? '🏘 New town: ' : '🏘 ') + ZONES[z].name); enterTown(); } },
   });
+
+  // the tavern in town (js/tavern.js)
+  const Tv = window.EFTavern({
+    R, ZONES, esc, fmt, rarSpan, toast, sfx, save,
+    S: () => S, stats: () => stats,
+    dirty: () => { dirty = true; },
+    setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
+    bagFull: () => Bg.full(),
+    bag: () => Bg,
+    closeTavern: () => { tavernOpen = false; lastPanel = ''; dirty = true; },
+  }, Wd);
 
   // ---------- sound ----------
   function applySound() { A.setMusic(S.settings.music !== false); A.setSfx(S.settings.sfx !== false); }
@@ -1100,7 +1176,7 @@
     const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
     if (S) {
       if (B.mode === 'idle') tickIdle(dt);
-      dailyT += dt; if (dailyT > 5) { dailyT = 0; if (Wd.daily()) { toast('📜 New quests on the board'); dirty = true; } }
+      dailyT += dt; if (dailyT > 5) { dailyT = 0; if (Wd.daily()) { toast('📜 New quests on the board'); dirty = true; } if (Bg.buffKey() !== buffWas) { buffWas = Bg.buffKey(); recalc(); dirty = true; } }
       A.music(musicNow());
       draw(dt);
       hud();
@@ -1109,7 +1185,7 @@
     requestAnimationFrame(frame);
   }
   function startGame() {
-    Wd.ensure(); applySound();
+    Wd.ensure(); Bg.ensure(); applySound();
     recalc();
     if (!S.res.slots) C.longRest(S.res, stats);
     B.heroHpShown = S.res.hp;

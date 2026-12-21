@@ -207,12 +207,15 @@
     const maxHp = Math.max(1, c.hd + m.con) + (L - 1) * perLevel + (traits.hpPerLevel || 0) * L;
     // armor class
     const eq = hero.equip || {};
-    const armorIt = eq.armor, shieldIt = eq.offhand;
+    const armorIt = eq.armor, shieldIt = eq.offhand && eq.offhand.slot === 'offhand' ? eq.offhand : null;
+    const offIt = eq.offhand && eq.offhand.slot === 'weapon' ? eq.offhand : null;
     const weaponIt = eq.weapon;
     const wkey = weaponIt && weaponIt.base;
     const W = R.WEAPONS[wkey] || R.UNARMED;
     const twoHanded = R.wHas(W, '2');
     const shield = !!shieldIt && !twoHanded && c.shield;
+    const OW = offIt && R.WEAPONS[offIt.base];
+    const dual = !!OW && !!wkey && R.wHas(W, 'l') && R.wHas(OW, 'l');     // 5e two-weapon fighting: both light
     let ac;
     const A = armorIt && R.ARMOR[armorIt.base];
     if (A) ac = A.base + (A.kind === 'light' ? m.dex : A.kind === 'medium' ? Math.min(2, m.dex) : 0);
@@ -227,7 +230,7 @@
     const profOk = R.weaponProficient(hero.cls, wkey);
     const magic = weaponIt ? (weaponIt.props.magic || 0) : 0;
     let die = W.dice;
-    if (W.vd && !shield) die = W.vd;                                            // versatile, held in two hands
+    if (W.vd && !shield && !offIt) die = W.vd;                                  // versatile, held in two hands
     const s = { race,
       cls: hero.cls, race, sub: hero.sub, traits, level: L, scores: sc, mods: m, prof, maxHp, ac, hd: c.hd,
       saves: c.saves, shield, armor: A ? A.kind : 'none', armorName: A ? A.name : (hero.cls === 'barbarian' ? 'Unarmored Defense' : hero.cls === 'wizard' ? 'Mage Armor' : 'No armor'),
@@ -238,10 +241,17 @@
       magicWeapon: magic > 0 || !!(weaponIt && weaponIt.props.fire),
       gold: b.gold || 0, xp: b.xp || 0, critMin: 20,
       heavyDisadv: R.RACES[race].size === 'small' && R.wHas(W, 'h'),
+      offIdle: !!offIt && !dual,
     };
+    // the off-hand attack: a bonus action after the Attack action; no ability modifier to damage unless it is negative
+    if (dual) {
+      const oFin = R.wHas(OW, 'f'), oAb = oFin && m.dex > m.str ? 'dex' : 'str', oMagic = offIt.props.magic || 0;
+      s.offhand = { key: offIt.base, name: OW.name, type: OW.type, atkAbility: oAb, toHit: m[oAb] + (R.weaponProficient(hero.cls, offIt.base) ? prof : 0) + oMagic,
+        dice: [[OW.dice[0], OW.dice[1]]], dmgBonus: Math.min(0, m[oAb]) + oMagic, fireDice: offIt.props.fire || 0, magic: oMagic > 0 || !!offIt.props.fire };
+    }
     if (hero.cls === 'fighter') {
       s.attacks = 1 + (L >= 5) + (L >= 11) + (L >= 20);
-      if (!twoHanded && wkey) s.dmgBonus += 2, s.dueling = true;              // Dueling: one weapon in one hand
+      if (!twoHanded && wkey && !offIt) s.dmgBonus += 2, s.dueling = true;    // Dueling: one weapon in one hand, nothing else
       s.critMin = L >= 15 ? 18 : L >= 3 ? 19 : 20;
       s.secondWind = 1; s.actionSurge = L >= 17 ? 2 : L >= 2 ? 1 : 0;
     } else if (hero.cls === 'rogue') {
@@ -424,7 +434,7 @@
       if (st.reckless && s.atkAbility === 'str') adv = 1;
       a.extraCritDice += s.brutal;
     }
-    if (s.cls === 'rogue') adv = 1;                       // Steady Aim, its bonus action every turn
+    if (s.cls === 'rogue' && !s.offhand) adv = 1;         // Steady Aim, its bonus action every turn (an off-hand attack takes that bonus action)
     if (s.traits.savage && s.cls !== 'wizard') a.extraCritDice += 1;
     if (s.heavyDisadv) adv -= 1;                          // small creature with a heavy weapon
     a.adv = Math.max(-1, Math.min(1, adv));
@@ -440,8 +450,24 @@
     { key: 'epic', name: 'Epic', color: '#c065ff', points: 3 },
     { key: 'legendary', name: 'Legendary', color: '#ffa62b', points: 4 },
   ];
-  R.SLOTS = ['weapon', 'offhand', 'helm', 'armor', 'boots', 'ring', 'amulet'];
-  R.SLOT_NAMES = { weapon: 'Weapon', offhand: 'Shield', helm: 'Helm', armor: 'Armor', boots: 'Boots', ring: 'Ring', amulet: 'Amulet' };
+  // R.SLOTS: the places on the body gear is worn (S.equip keys). R.ITEM_KINDS: what an item is (item.slot).
+  // Two rings and two earrings share a kind; the off-hand takes a shield or, 5e two-weapon fighting, a light weapon.
+  R.SLOTS = ['weapon', 'offhand', 'helm', 'earring1', 'earring2', 'amulet', 'armor', 'shirt', 'gloves', 'ring1', 'ring2', 'legs', 'pants', 'boots'];
+  R.ITEM_KINDS = ['weapon', 'offhand', 'helm', 'armor', 'boots', 'ring', 'amulet', 'gloves', 'legs', 'earring', 'shirt', 'pants'];
+  R.POS_KIND = { ring1: 'ring', ring2: 'ring', earring1: 'earring', earring2: 'earring' };
+  R.POS_NAMES = { weapon: 'Main hand', offhand: 'Off-hand', helm: 'Helm', earring1: 'Earring', earring2: 'Earring', amulet: 'Amulet', armor: 'Armor', shirt: 'Shirt',
+    gloves: 'Gauntlets', ring1: 'Ring', ring2: 'Ring', legs: 'Leggings', pants: 'Pants', boots: 'Boots' };
+  R.SLOT_NAMES = { weapon: 'Weapon', offhand: 'Shield', helm: 'Helm', armor: 'Armor', boots: 'Boots', ring: 'Ring', amulet: 'Amulet',
+    gloves: 'Gauntlets', legs: 'Leggings', earring: 'Earring', shirt: 'Shirt', pants: 'Pants' };
+  // where an item can be worn
+  R.posFor = (it) => it.slot === 'ring' ? ['ring1', 'ring2'] : it.slot === 'earring' ? ['earring1', 'earring2']
+    : it.slot === 'weapon' && R.WEAPONS[it.base] && R.wHas(R.WEAPONS[it.base], 'l') ? ['weapon', 'offhand'] : [it.slot];
+  // a weapon in the off-hand: 5e two-weapon fighting wants both weapons Light
+  R.offhandWhy = (main, it) => {
+    if (!R.wHas(R.WEAPONS[it.base], 'l')) return 'Only a light weapon fits the off-hand';
+    if (main && R.WEAPONS[main.base] && !R.wHas(R.WEAPONS[main.base], 'l')) return 'Your main weapon must be light too (dagger, shortsword, handaxe, scimitar, light hammer) to fight with two';
+    return '';
+  };
   R.SLOT_POOL = {
     weapon: { magic: 5, fire: 2 },
     offhand: { ac: 4, con: 1 },
@@ -450,15 +476,25 @@
     boots: { dex: 3, ac: 2 },
     ring: { ac: 3, str: 1, dex: 1, int: 1, con: 1, wis: 1, cha: 1 },
     amulet: { con: 3, wis: 1, cha: 1, str: 1, dex: 1, int: 1 },
+    // magic gauntlets and leggings: no armor of their own (5e: the suit sets AC), only what they are enchanted with
+    gloves: { str: 3, dex: 2, ac: 1 },
+    legs: { dex: 2, con: 2, ac: 1 },
+    // the ring's pool, leaning to the mind, plus gold and XP find
+    earring: { wis: 3, int: 3, cha: 3, ac: 1, str: 1, dex: 1, con: 1, gold: 1, xp: 1 },
+    // under clothes: the ring's pool, leaning to CON (hit points), plus gold and XP find
+    shirt: { con: 3, ac: 1, str: 1, dex: 1, int: 1, wis: 1, cha: 1, gold: 1, xp: 1 },
+    pants: { con: 3, ac: 1, str: 1, dex: 1, int: 1, wis: 1, cha: 1, gold: 1, xp: 1 },
   };
-  R.PROP_CAP = { magic: 3, ac: 3, fire: 2 };
+  const PROP_STEP = { gold: 5, xp: 5 };   // a point of gold or XP find is +5%
+  R.PROP_CAP = { magic: 3, ac: 3, fire: 2, gold: 15, xp: 15 };
   R.PROP_TEXT = {
     magic: (v) => '+' + v + ' to hit and damage', fire: (v) => '+' + v + 'd6 fire damage', ac: (v) => '+' + v + ' AC',
     str: (v) => '+' + v + ' STR', dex: (v) => '+' + v + ' DEX', con: (v) => '+' + v + ' CON', int: (v) => '+' + v + ' INT',
     wis: (v) => '+' + v + ' WIS', cha: (v) => '+' + v + ' CHA', gold: (v) => '+' + v + '% gold', xp: (v) => '+' + v + '% XP',
   };
   const NAMES = {
-    boots: ['Boots', 'Treads', 'Striders'], ring: ['Ring', 'Band', 'Signet'], amulet: ['Amulet', 'Pendant', 'Talisman'], offhand: ['Shield', 'Buckler', 'Aegis'],
+    boots: ['Boots', 'Treads', 'Striders'], gloves: ['Gauntlets', 'Gloves', 'Grips'], legs: ['Leggings', 'Greaves', 'Legguards'],
+    earring: ['Earring', 'Stud', 'Hoop'], shirt: ['Shirt', 'Tunic', 'Undershirt'], pants: ['Pants', 'Breeches', 'Trousers'], ring: ['Ring', 'Band', 'Signet'], amulet: ['Amulet', 'Pendant', 'Talisman'], offhand: ['Shield', 'Buckler', 'Aegis'],
   };
   const PREFIX = [['Plain', 'Worn', 'Sturdy'], ['Keen', 'Ember', 'Ashen'], ['Cinder', 'Gleaming', 'Runed'], ['Phoenix', 'Starforged', 'Dragonbone'], ['Emberking\'s', 'Sunfall', 'Worldflame']];
   const pick = (arr) => arr[Math.floor(R.rng() * arr.length)];
@@ -473,18 +509,18 @@
     return all[Math.floor(R.rng() * top)];
   };
   R.makeItem = (rarity, slot, base, crIndex) => {
-    slot = slot || pick(R.SLOTS);
+    slot = slot || pick(R.ITEM_KINDS);
     const rar = R.RARITIES[rarity];
     const props = {};
     for (let i = 0; i < rar.points; i++) {
       for (let tries = 0; tries < 10; tries++) {
         const k = pickWeighted(R.SLOT_POOL[slot]);
         if ((props[k] || 0) >= (R.PROP_CAP[k] || 4)) continue;
-        props[k] = (props[k] || 0) + 1; break;
+        props[k] = (props[k] || 0) + (PROP_STEP[k] || 1); break;
       }
     }
-    if (rarity === 0 && !base) props[R.rng() < 0.5 ? 'gold' : 'xp'] = 5;
-    if (rarity === 4) props[R.rng() < 0.5 ? 'gold' : 'xp'] = 15;
+    if (rarity === 0 && !base) { const k = R.rng() < 0.5 ? 'gold' : 'xp'; props[k] = Math.max(props[k] || 0, 5); }
+    if (rarity === 4) { const k = R.rng() < 0.5 ? 'gold' : 'xp'; props[k] = Math.max(props[k] || 0, 15); }
     let baseName;
     if (slot === 'weapon') { base = base || pick(Object.keys(R.WEAPONS)); baseName = R.WEAPONS[base].name; }
     else if (slot === 'armor') { base = base || armorFor(crIndex || 0); baseName = R.ARMOR[base].name; }

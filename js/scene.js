@@ -122,7 +122,7 @@ const TWO = { greatsword: 1, greataxe: 1, maul: 1, greatclub: 1, quarterstaff: 1
 const READY = { crouch: 3, fx: 11, fy: -21, bx: 9, by: -21, ffx: 7, fbx: -7 };
 function holdOf(who) {
   const w = who.weapon, shield = who.shield;
-  const versatile2 = !shield && (w === 'longsword' || w === 'battleaxe' || w === 'warhammer');
+  const versatile2 = !shield && !who.off && (w === 'longsword' || w === 'battleaxe' || w === 'warhammer');
   let kind = SWING_OF[w] || 'thrust';
   if (versatile2) kind = w === 'warhammer' ? 'smash' : 'cleave';
   return { kind, two: !!TWO[w] || versatile2 };
@@ -142,7 +142,9 @@ function walkPose(who, t) {
   const p = restPose(who, 0), ph = Math.floor(t * 10) % 8, s = Math.sin((ph / 8) * Math.PI * 2), c = Math.cos((ph / 8) * Math.PI * 2);
   return { ...p, crouch: 2 + Math.abs(c) * 1.5, ffx: 6 * s, fbx: -6 * s, ffy: -Math.max(0, c) * 3, fby: -Math.max(0, -c) * 3, lean: 2 };
 }
+const OFF_SB = 5.2;   // the off-hand blade raised, so it shows past the body
 function withShield(who, p) {
+  if (who.off && !p.two) return { ...p, offWeapon: who.off, bx: Math.max(5, Math.min(10, p.fx - 3)), by: -16, sb: OFF_SB };   // a second weapon in the far hand
   if (!who.shield || p.two) return p;
   return { ...p, offWeapon: 'shield', armsFront: true, bx: Math.max(5, Math.min(10, p.fx - 3)), by: -20, bz: 5 };
 }
@@ -607,7 +609,7 @@ const EFX = {
     heroSpecKey = key;
     H.spec = spec; H.look = buildLook(spec);
     const w = spec.gear && spec.gear.weapon ? spec.gear.weapon.base : null;
-    H.who = { weapon: spec.cls === 'wizard' && !w ? 'quarterstaff' : w, shield: !!(spec.gear && spec.gear.offhand) && !(w && TWO[w]) };
+    H.who = { weapon: spec.cls === 'wizard' && !w ? 'quarterstaff' : w, shield: !!(spec.gear && spec.gear.offhand) && !(w && TWO[w]), off: spec.gear && spec.gear.offWeapon && !(w && TWO[w]) ? spec.gear.offWeapon.base : null };
   },
   setMonster,
   // phases: walk (the road scrolls), fight, camp (campfire), town (standing still), down; text: a line shown in camp or town
@@ -657,7 +659,7 @@ const EFX = {
   // a still picture of a hero for menus (creation screen): returns a canvas
   portrait(spec, scale, t) {
     const look = buildLook(spec), w = spec.gear && spec.gear.weapon ? spec.gear.weapon.base : null;
-    const who = { weapon: spec.cls === 'wizard' && !w ? 'quarterstaff' : w, shield: !!(spec.gear && spec.gear.offhand) && !(w && TWO[w]) };
+    const who = { weapon: spec.cls === 'wizard' && !w ? 'quarterstaff' : w, shield: !!(spec.gear && spec.gear.offhand) && !(w && TWO[w]), off: spec.gear && spec.gear.offWeapon && !(w && TWO[w]) ? spec.gear.offWeapon.base : null };
     const f = createFrame(64, 60);
     clearFrame(f);
     drawPosed(f, posed(withShield(who, restPose(who, t || 0)), look), 24, 56, false, { glowT: t || 0 });

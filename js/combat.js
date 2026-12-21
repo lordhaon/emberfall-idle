@@ -102,6 +102,7 @@
     let adv = 0;
     if (s.traits.cunning && magic && ['int', 'wis', 'cha'].indexOf(ab) >= 0) adv = 1;
     if (s.traits.poisonRes && dmgType === 'poison') adv = 1;
+    if (s.exhausted3) adv -= 1;   // 5e exhaustion 3: disadvantage on saving throws
     const r = R.d20(adv, s.traits.lucky);
     const total = r.natural + R.heroSave(s, ab);
     return { total, ok: total >= dc, rolls: r.rolls, natural: r.natural, adv };
@@ -161,14 +162,15 @@
       ev(f, { t: 'note', who: 'hero', kind: 'stunned', text: (f.stunWhy || 'Stunned') + ': you lose this turn' });
       return;
     }
+    let bonusUsed = false;
     if (choice.bonus === 'secondWind' && res.secondWind > 0) {
-      res.secondWind--;
+      res.secondWind--; bonusUsed = true;
       const r = R.roll(1, 10); const amt = r.total + s.level;
       res.hp = Math.min(C.maxHp(s, res), res.hp + amt);
       ev(f, { t: 'heal', who: 'hero', amt, label: 'Second Wind', text: 'Second Wind: 1d10+' + s.level + ' = ' + amt, rolls: r.rolls });
     }
     if (choice.bonus === 'rage' && res.rage > 0 && !f.raging) {
-      res.rage--; f.raging = true;
+      res.rage--; f.raging = true; bonusUsed = true;
       ev(f, { t: 'buff', who: 'hero', label: 'RAGE!', fx: 'rage', text: 'Rage: +' + s.rageDmg + ' damage on STR attacks, physical damage halved' });
     }
     if (s.cls === 'barbarian') f.reckless = !!choice.reckless && s.reckless;
@@ -180,6 +182,7 @@
         ev(f, { t: 'buff', who: 'hero', label: 'Action Surge!', text: 'Action Surge: another action' });
         doAttacks(f);
       }
+      if (s.offhand && !s.cantrips && !bonusUsed && !m.dead) offAttack(f);
     } else if (act === 'potion') {
       const p = R.POTIONS.find((x) => x.key === choice.potion);
       if (p && (res.potions[p.key] || 0) > 0) {
@@ -254,7 +257,7 @@
     for (let i = 0; i < s.attacks && !m.dead; i++) {
       const a = R.heroAttack(s, f);
       if (f.inspired) a.adv = Math.sign((a.adv || 0) + 1);
-      if ((f.held && f.held.disadv) || f.frightened) a.adv = Math.sign((a.adv || 0) - 1);
+      if ((f.held && f.held.disadv) || f.frightened || s.exhausted3) a.adv = Math.sign((a.adv || 0) - 1);
       if (s.cantrips) a.dice = [[a.dice[0][0], s.cantrips.find((c) => c.name === label).die]];
       const sneak = s.cls === 'rogue' && s.sneakDice && !sneakUsed && a.adv > 0;
       if (sneak) a.extraDice.push([s.sneakDice, 6]);
@@ -265,6 +268,24 @@
         e.took = hurtMonster(f, r.dmg, type, s.cls === 'wizard' || s.magicWeapon, r.crit);
       }
     }
+  }
+  // two-weapon fighting: the off-hand weapon's one attack, a bonus action
+  function offAttack(f) {
+    const { s, m } = f, o = s.offhand;
+    const a = { toHit: o.toHit, dice: o.dice.slice(), dmgBonus: o.dmgBonus, critMin: s.critMin, adv: 0, extraDice: o.fireDice ? [[o.fireDice, 6]] : [], extraCritDice: 0, lucky: !!s.traits.lucky };
+    if (s.cls === 'barbarian') {
+      if (f.raging && o.atkAbility === 'str') a.dmgBonus += s.rageDmg;
+      if (f.reckless && o.atkAbility === 'str') a.adv = 1;
+      a.extraCritDice += s.brutal;
+    }
+    if (s.traits.savage) a.extraCritDice += 1;
+    if (s.heavyDisadv) a.adv -= 1;
+    if (f.inspired) a.adv = Math.sign(a.adv + 1);
+    if ((f.held && f.held.disadv) || f.frightened || s.exhausted3) a.adv = Math.sign(a.adv - 1);
+    a.adv = Math.max(-1, Math.min(1, a.adv));
+    const r = R.attack(a, m.ac);
+    const e = ev(f, { t: 'attack', who: 'hero', res: r, ac: m.ac, label: o.name + ' (off-hand)', fx: 'melee', weapon: o.key, dmgType: o.type });
+    if (r.hit) e.took = hurtMonster(f, r.dmg, o.type, o.magic, r.crit);
   }
   function useSlot(res, min) {
     for (let l = min; l <= res.slots.length; l++) if (res.slots[l - 1] > 0) { res.slots[l - 1]--; return l; }
