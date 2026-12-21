@@ -69,7 +69,7 @@
     function data() {
       const s = S();
       if (!s.tavern) s.tavern = { rel: {}, used: {}, day: '', visitors: {}, stock: {}, pq: {} };
-      const t = s.tavern, d = today();
+      const t = s.tavern, d = 'game-day-' + api.gameDay();   // everyone's "today" is the in-game day (the user's pick)
       if (t.day !== d) { t.day = d; t.used = {}; t.visitors = {}; t.stock = {}; }
       return t;
     }
@@ -135,7 +135,7 @@
         // a small daily kindness from those who trust you
         if (tr >= TRUSTED && !used(p.id, 'perk')) { use(p.id, 'perk'); extra = ' ' + perkGift(p); }
         // friends sometimes tell you of a town (once a day each)
-        if (tr >= FRIEND && !used(p.id, 'town') && Math.random() < TOWN_TALK) { use(p.id, 'town'); const d = Wd.hear(tr >= TRUSTED ? 'trusted' : 'friend', true); extra += ' They tell you of ' + d.name + ', a ' + d.size + ' ' + d.dist + ' steps to the ' + d.dir + ' (on your Map).'; api.toast('🗺 Heard of ' + esc(d.name)); }
+        if (tr >= FRIEND && !used(p.id, 'town') && Math.random() < TOWN_TALK) { use(p.id, 'town'); const d = Wd.hear(tr >= TRUSTED ? 'trusted' : 'friend', true); d.asked = true; extra += ' They tell you of ' + d.name + ', a ' + d.size + ' ' + d.dist + ' steps to the ' + d.dir + ' (on your Map).'; api.toast('🗺 Heard of ' + esc(d.name)); }
         result(p, p.name + ': ' + line + ' (' + c.text + ' vs DC ' + d + ', they warm to you.)' + extra, true);
         api.askJoin(p, rel(p.id));
       } else {
@@ -171,7 +171,7 @@
       }
       if (Math.random() < TOWN_LISTEN) {
         const tw = Wd.hear('listen', true); api.toast('🗺 Heard of ' + esc(tw.name));
-        return result(p, 'You overhear ' + p.name + ' talk about ' + tw.name + ', a ' + tw.size + ' ' + tw.dist + ' steps to the ' + tw.dir + ' (on your Map). (' + c.text + ' vs DC ' + d + ')', true);
+        return result(p, 'You overhear ' + p.name + ' talk about ' + tw.name + ', ' + tw.dist + ' steps to the ' + tw.dir + ' (on your Map). (' + c.text + ' vs DC ' + d + ')', true);
       }
       return result(p, 'You overhear ' + p.name + ': ' + pick(RUMORS) + '. (' + c.text + ' vs DC ' + d + ')', null);
     }
@@ -277,7 +277,7 @@
       const z = area(); if (z == null) return '';
       const s = S(), list = people();
       let h = '<div class="qhead"><b>🍺 ' + esc(tavernOf(here()).name) + '</b><button class="btn small" data-tleave>Back to town</button></div>';
-      h += '<p class="muted">' + esc(here().name) + ', ' + esc(ZONES[z].name) + ' · talk, drink, gamble and compete. Checks are DC ' + dc() + ' here. What you do today with each person resets tomorrow.</p>';
+      h += '<p class="muted">' + esc(here().name) + ', ' + esc(ZONES[z].name) + ' · talk, drink, gamble and compete. Checks are DC ' + dc() + ' here. 🕒 ' + esc(api.timeText()) + ': what you do with each person resets at the next game day (travel, rest or wait until morning).</p>';
       for (const p of list) {
         const open = sel === p.id, pq = personalQuest(p);
         h += '<div class="quest npc' + (open ? ' bonus' : '') + '" data-npc="' + esc(p.id) + '"><div class="qr"><span><b>' + esc(p.name) + '</b> <span class="muted">' + ROLES[p.role].tag + (p.regular ? '' : ' · visitor') + '</span></span>' + relBar(p) + '</div>';
@@ -294,6 +294,7 @@
       h += '<div class="npcacts">';
       h += btn('data-act="talk"', 'Talk', 'CHA · ' + (used(p.id, 'talk') ? 'done today' : '+relationship'), used(p.id, 'talk'));
       h += btn('data-act="listen"', 'Listen in', 'WIS · ' + (used(p.id, 'listen') ? 'done today' : 'rumors'), used(p.id, 'listen'));
+      h += btn('data-act="ask"', 'Ask around', 'CHA/INT · ' + (used(p.id, 'ask') ? 'done today' : tr >= FRIEND ? '2 hours, advantage' : '2 hours'), used(p.id, 'ask'));
       h += btn('data-act="drink"', 'Buy a drink', fmt(DRINK[z]) + 'g · ' + (used(p.id, 'drink') ? 'done today' : '+2'), used(p.id, 'drink') || g < DRINK[z]);
       h += btn('data-act="gift"', 'Gift', fmt(GIFT[z]) + 'g · ' + (used(p.id, 'gift') ? 'done today' : '+5'), used(p.id, 'gift') || g < GIFT[z]);
       if (p.regular && tr >= FRIEND) h += pq ? btn('data-act="none"', 'Their quest', pq.done ? 'done: claim in Quests' : Math.min(pq.have, pq.need) + ' / ' + pq.need, true)
@@ -345,6 +346,7 @@
         const a = b.dataset.act;
         if (a === 'talk') talk(p); else if (a === 'listen') listen(p); else if (a === 'drink' || a === 'gift') treat(p, a);
         else if (a === 'gamble') gamble(p, false); else if (a === 'cheat') gamble(p, true); else if (a === 'quest') takeQuest(p);
+        else if (a === 'ask' && !used(p.id, 'ask')) api.askAround({ name: p.name, friend: tierOf(rel(p.id)) >= FRIEND }, () => { use(p.id, 'ask'); addRel(p, 1); api.dirty(); });
       });
       panel.querySelectorAll('[data-stake]').forEach((b) => b.onclick = () => { stakeI = +b.dataset.stake; api.dirty(); });
       panel.querySelectorAll('[data-contest]').forEach((b) => b.onclick = () => contest(p, b.dataset.contest));

@@ -312,17 +312,18 @@
     startRest(C.hitDice(S.res, stats) > 0 ? 'short' : 'long');
     return true;
   }
-  function startRest(kind, at, sim) {
+  function startRest(kind, at, sim, morning) {
     const stew = Bg.restStart();   // a Camp Stew, if you carry one
     const longMs = LONG_REST_MS * (S.travel.at != null ? Tv.innMult() : 1) * (stew ? 0.75 : 1);   // a Trusted barkeep's room is quicker
-    S.rest = { kind, stew, until: (at || Date.now()) + (kind === 'short' ? SHORT_REST_MS : longMs) };
+    S.rest = { kind, stew, morning: !!morning, until: (at || Date.now()) + (kind === 'short' ? SHORT_REST_MS : longMs) };
     if (sim) return;
     const mins = Math.round(longMs / 60000);
-    Wd.say((kind === 'short' ? 'Wounded, you sit down by the road to bind your wounds (short rest, 2 minutes).' : S.travel.at != null ? 'You take a room at the inn (long rest, ' + mins + ' minutes).' : 'You make camp (long rest, ' + mins + ' minutes).') + (stew ? ' You eat a camp stew.' : ''), 'h');
+    Wd.say((kind === 'short' ? 'Wounded, you sit down by the road to bind your wounds (short rest, 2 minutes).' : S.travel.at != null ? (morning ? 'You take a room at the inn and sleep until dawn (' + mins + ' minutes).' : 'You take a room at the inn (long rest, ' + mins + ' minutes).') : 'You make camp (long rest, ' + mins + ' minutes).') + (stew ? ' You eat a camp stew.' : ''), 'h');
     B.m = null; FX.setMonster(null); setPhase('camp', restText()); save(); dirty = true;
   }
   function finishRest(sim) {
     const r = S.rest; S.rest = null;
+    if (r.kind === 'short') Wd.addTime(60); else if (r.morning) Wd.toMorning(); else Wd.addTime(480);   // game time: 1 hour, 8 hours, or until dawn
     if (r.kind === 'short') {
       const rolls = C.shortRest(S.res, stats); Pt.rest('short');
       Bg.restEnd('short', r.stew, sim);
@@ -331,14 +332,14 @@
     } else {
       Bg.restEnd('long', r.stew, sim); recalc();
       C.longRest(S.res, stats); Pt.rest('long'); if (!sim) FX.setAllies(Pt.sceneList());
-      if (!sim) Wd.say('Long rest over: hit points, spells and abilities restored.', 'g');
+      if (!sim) Wd.say((r.morning ? 'Morning: ' + Wd.timeText() + '. ' : '') + 'Long rest over: hit points, spells and abilities restored.', 'g');
     }
     if (!sim) { B.heroHpShown = S.res.hp; resume(); save(); }
   }
   const clock = (ms) => { const sec = Math.max(0, Math.ceil(ms / 1000)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
   function restText() { if (!S.rest) return ''; return (S.rest.kind === 'short' ? 'Short rest ' : S.travel.at != null ? 'At the inn ' : 'Camp ') + clock(S.rest.until - Date.now()); }
   function restInfo() { return S.rest ? { kind: S.rest.kind, text: restText() + ' left' + (S.rest.kind === 'short' ? ' (then hit dice heal you)' : ' (then everything is restored)') } : null; }
-  function camp() { if (S.rest || inFight() || S.travel.hold) return; startRest('long'); }
+  function camp(morning) { if (S.rest || inFight() || S.travel.hold) return; startRest('long', null, null, morning === true && S.travel.at != null); }
   function skipRest() {
     if (!S.rest || inFight()) return;
     const k = S.rest.kind; if (!S.skips || !S.skips[k]) return;
@@ -1246,6 +1247,8 @@
     bag: () => Bg,
     askJoin: (p, rel) => Pt.tavernAsk(p, rel, S.travel.at),
     town: () => Wd.here(),
+    gameDay: () => Wd.gameDay(), timeText: () => Wd.timeText(),
+    askAround: (who, done) => Wd.askAround(who, done),
     closeTavern: () => { tavernOpen = false; lastPanel = ''; dirty = true; },
   }, Wd);
 

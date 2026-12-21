@@ -18,6 +18,9 @@
   const DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
   const NAME_A = ['Thorn', 'Kettle', 'Willow', 'Brack', 'Stone', 'Raven', 'Mill', 'Fern', 'Holly', 'Oak', 'Wolf', 'Salt', 'Grey', 'Briar', 'Copper', 'Elder', 'Marsh', 'Rime', 'Cinder', 'Black', 'Gold', 'Hearth', 'Barrow', 'Crow', 'Moss', 'Ember', 'Frost', 'Ash', 'Wren', 'Pike'];
   const NAME_B = ['by', ' Cross', 'wick', 'hollow', 'ford', 'stead', 'moor', 'dale', ' End', 'well', 'gate', 'bridge', 'mere', 'fall', 'holt', 'ton', 'combe', ' Rest'];
+  // the in-game clock (the user's pick): 25 steps = 1 day, a long rest = 8 hours, a short rest = 1 hour (5e), asking around = 2 hours
+  const DAY_MIN = 1440, STEP_MIN = DAY_MIN / 25, ASK_MIN = 120, DAWN = 6 * 60;
+  const ASK_DC_DOWN = 3, FALSE_RUMOR_UP = 2, QHINT_STEPS = 40, QHINT_MULT = 3;   // tuning values
   const SIZE_HAS = { hamlet: 'an inn', village: 'an inn, a shop and a tavern', town: 'an inn, a shop, a tavern, a guild hall and a quest board', base: 'everything' };
   // what one step rolls (the user approved these odds); 'quest' only counts with a quest that can happen here, else quiet
   const ODDS = [['quiet', 32], ['event', 8], ['monster', 35], ['item', 6], ['chest', 5], ['npc', 5], ['quest', 6], ['party', 2], ['rare', 2.5], ['boss', 0.5]];   // party: companions, rescues, escorts
@@ -142,7 +145,8 @@
       const t = T(), w = web(), pid = t.town || t.fromTown || 'b0', par = W()[pid];
       const id = 't' + (++w.n), d = { id, name: newName(), z: par.z, size: rollSize(), parent: pid, dist: 5 * rint(8, 30), dir: pick(DIRS), seen: false, src, fav: false, heard: Date.now() };
       w.towns[id] = d;
-      if (!quiet) { say(HEARD[src] + ' of ' + d.name + ', a ' + d.size + ' ' + d.dist + ' steps to the ' + d.dir + ' of ' + par.name + '.', 'n', 'npc'); api.toast('🗺 Heard of ' + esc(d.name)); }
+      if (src === 'guild') d.asked = true;   // a guild map tells you what is there
+      if (!quiet) { say(HEARD[src] + ' of ' + d.name + ', ' + d.dist + ' steps to the ' + d.dir + ' of ' + par.name + (d.asked ? ' (a ' + d.size + ')' : '') + '.', 'n', 'npc'); api.toast('🗺 Heard of ' + esc(d.name)); }
       api.dirty();
       return d;
     }
@@ -170,6 +174,15 @@
       return { dist: dist[to], path };
     }
     const T = () => S().travel;
+    // ---------- the clock ----------
+    const clk = () => { const s = S(); if (s.clock == null) s.clock = DAWN; return s.clock; };
+    function addTime(min) { S().clock = clk() + min; }
+    function toMorning() { const c = clk(), d = Math.floor(c / DAY_MIN); S().clock = (c % DAY_MIN < DAWN ? d : d + 1) * DAY_MIN + DAWN; }
+    const gameDay = () => Math.floor(clk() / DAY_MIN) + 1;
+    function timeText() {
+      const m = Math.floor(clk() % DAY_MIN), h = Math.floor(m / 60), part = h < 5 ? 'night' : h < 12 ? 'morning' : h < 17 ? 'afternoon' : h < 21 ? 'evening' : 'night';
+      return 'Day ' + gameDay() + ', ' + String(h).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0') + ' (' + part + ')';
+    }
     // places found: towns, roads walked, landmarks (where events happened) and lairs (where rares and bosses waited)
     function places() {
       const s = S();
@@ -192,6 +205,53 @@
     // the area you are in: the first half of a road is in the area you left, the second half in the one you go to
     function area() { const t = T(); if (t.at != null) return t.at; return t.step < t.len / 2 ? t.from : t.to; }
 
+    // ---------- asking around: the better of CHA or INT, 2 game hours (none on the road) ----------
+    // about a town you have heard of (better directions and what it has), the boss, rares, or where a quest's quarry is
+    function askTopics() {
+      const out = [], z = here().z;
+      for (const d of Object.values(W())) if (!d.seen && !d.asked && d.src && allowed(d.z)) out.push({ key: 'town:' + d.id, label: 'Directions to ' + d.name });
+      out.push({ key: 'boss', label: 'The beast that rules ' + ZONES[z].name });
+      out.push({ key: 'rare', label: 'Rare beasts nearby' });
+      for (const q of S().quests.log) if (!q.done && (q.kind === 'hunt' || q.kind === 'collect')) out.push({ key: 'quest:' + q.id, label: 'Where to find: ' + q.title.replace(/^📜 /, '') });
+      return out;
+    }
+    // who: null (anyone in town), { name, friend, trusted } (a tavern regular), or 'road' (a traveller)
+    function askAround(who, onDone) {
+      if (T().at == null || api.restInfo()) return;
+      const topics = askTopics();
+      api.modal('<h3>Ask around' + (who && who.name ? ': ' + esc(who.name) : '') + '</h3><p class="muted">Takes 2 game hours (now ' + esc(timeText()) + '). The better of your CHA or INT, DC ' + (10 + 2 * here().z) + (who && who.friend ? ', with advantage (a friend)' : '') + '.</p>',
+        topics.map((tp) => ({ text: tp.label, fn: () => { resolveAsk(tp.key, who, false); if (onDone) onDone(); } })).concat([{ text: 'Never mind' }]));
+    }
+    function resolveAsk(key, who, sim) {
+      const s = S(), t = T(), st = stats(), z = area(), road = who === 'road';
+      const ab = st.mods.cha >= st.mods.int ? 'cha' : 'int', mod = st.mods[ab], adv = who && who.friend ? 1 : (st.checkAdv || 0);
+      const r = R.d20(adv, st.traits.lucky), total = r.natural + mod, dc = 10 + 2 * z, ok = r.natural === 20 || (r.natural !== 1 && total >= dc);
+      const from = road ? 'A traveller' : who && who.name ? who.name : 'An old local';
+      const roll = (ab === 'cha' ? 'CHA' : 'INT') + (adv > 0 ? ' with advantage' : '') + ': d20 ' + r.natural + (mod >= 0 ? ' +' : ' ') + mod + ' = ' + total + ' vs DC ' + dc + '.';
+      if (!road) addTime(ASK_MIN);
+      let line;
+      if (key.indexOf('town:') === 0) {
+        const d = W()[key.slice(5)]; if (!d) return;
+        if (ok) {
+          d.asked = true; d.dcMod = -ASK_DC_DOWN; if (who && who.friend) d.adv = true;
+          line = from + ' knows ' + d.name + ': a ' + d.size + ' (' + SIZE_HAS[d.size] + ') in ' + ZONES[d.z].name + ', ' + d.dist + ' steps ' + d.dir + ' of ' + W()[d.parent].name + '. With these directions the route roll is easier (DC ' + Math.max(5, RUMOR_DC[d.src] - ASK_DC_DOWN) + (d.adv ? ', with advantage' : '') + ').';
+        } else if (r.natural === 1) { d.dcMod = FALSE_RUMOR_UP; line = from + ' sends you the wrong way about ' + d.name + '. (A false rumor: its route roll is harder, DC ' + (RUMOR_DC[d.src] + FALSE_RUMOR_UP) + '.)'; }
+        else line = 'Nobody seems to know much about ' + d.name + '.';
+      } else if (key === 'boss') {
+        if (ok) { t.bossHint = Math.max(t.bossHint || 0, 30); line = from + ' lowers their voice: ' + ZONES[z].bossName + ' has been seen on the roads near here. (Bosses more likely on your next road.)'; }
+        else line = 'Nobody wants to talk about it.';
+      } else if (key === 'rare') {
+        if (ok) { t.hint = Math.max(t.hint || 0, 50); line = from + ' tells you where something rare was seen. (Rares more likely on your next road.)'; }
+        else line = 'Nobody has seen anything unusual. Or so they say.';
+      } else {
+        const q = s.quests.log.find((x) => 'quest:' + x.id === key); if (!q) return;
+        if (ok) { t.questHint = QHINT_STEPS; line = from + ' knows where to look for what ' + q.title.replace(/^📜 /, '') + ' needs. (Your quests come up more often for the next ' + QHINT_STEPS + ' steps.)'; }
+        else line = 'Nobody can help you with ' + q.title.replace(/^📜 /, '') + '.';
+      }
+      if (!sim) { say(roll + ' ' + line, ok ? 'g' : 'n', 'npc'); sfx('dice'); if (!road) api.modal('<h3>Asking around</h3><p>' + esc(roll) + '</p><p>' + esc(line) + '</p><p class="muted">Now ' + esc(timeText()) + '.</p>', [{ text: 'OK', primary: true }]); }
+      api.save(); api.dirty();
+    }
+
     // ---------- roads ----------
     // a town you have been to: you know the route, so the road takes half the steps (never under 25)
     const KNOWN_MIN = 25;
@@ -209,7 +269,7 @@
       const via = r.path.length > 2 ? W()[r.path[r.path.length - 2]].name : null;
       if (d.seen) return { len: known(r.dist), via, kind: 'known' };
       if (d.size === 'base' || !d.src || RUMOR_DC[d.src] === 0) return { len: r.dist, via, kind: 'first' };
-      return { len: r.dist, lost: Math.round(r.dist * LOST_MULT), via, kind: 'rumor', dc: RUMOR_DC[d.src], adv: d.src === 'trusted' };
+      return { len: r.dist, lost: Math.round(r.dist * LOST_MULT), via, kind: 'rumor', dc: Math.max(5, RUMOR_DC[d.src] + (d.dcMod || 0)), adv: d.src === 'trusted' || !!d.adv };
     }
     function travelTo(id) {
       const t = T(), d = W()[id]; if (t.at == null || !d || !allowed(d.z) || api.restInfo()) return;
@@ -240,13 +300,15 @@
     // returns what game.js must do: { fight: m } | { hold: m, kind } | { arrived: true } | null.  sim: offline (no narration)
     function rollStep(sim) {
       const t = T(); if (t.at != null || t.hold) return null;
-      t.step++;
+      t.step++; addTime(STEP_MIN);
       if (t.step >= t.len) return arrive(sim);
       const z = area();
       const rareUp = t.hint > 0 || boosted('rare');
       const lucky = boosted('luck');   // Lucky Road, from a rest-skip ad
       const bossUp = t.bossHint > 0;   // a tavern rumor: the area's boss walks the roads
-      const odds = ODDS.map(([k, w]) => [k, (k === 'rare' && rareUp ? w * HINT_MULT : w) * (lucky && (k === 'chest' || k === 'item' || k === 'rare') ? 2 : 1) * (k === 'boss' && bossUp ? 4 : 1)]);
+      const qUp = t.questHint > 0;   // asked around: you know where your quarry is
+      const odds = ODDS.map(([k, w]) => [k, (k === 'rare' && rareUp ? w * HINT_MULT : w) * (lucky && (k === 'chest' || k === 'item' || k === 'rare') ? 2 : 1) * (k === 'boss' && bossUp ? 4 : 1) * (k === 'quest' && qUp ? QHINT_MULT : 1)]);
+      if (t.questHint > 0) t.questHint--;
       if (t.bossHint > 0) t.bossHint--;
       if (t.hint > 0) t.hint--;
       let kind = root.EF && root.EF.forceStep; if (kind) root.EF.forceStep = null;
@@ -361,7 +423,12 @@
     function npc(z, sim) {
       const s = S(), t = T(), st = stats();
       let kind = pick(['trade', 'help', 'gossip', 'heal', 'rumor']);
-      if (kind === 'rumor') { hear('road', !!sim); return null; }
+      if (kind === 'rumor') {
+        // half the time a traveller knows the way to a town you have heard of
+        const unk = Object.values(W()).filter((d) => !d.seen && !d.asked && d.src && allowed(d.z));
+        if (unk.length && Math.random() < 0.5) { const d = pick(unk); if (!sim) say('A traveller stops to talk. You ask about ' + d.name + '.', 'n'); resolveAsk('town:' + d.id, 'road', sim); return null; }
+        hear('road', !!sim); return null;
+      }
       if (!sim) sfx('npc');
       if (kind === 'help' && t.help) kind = 'gossip';
       if (sim && kind === 'trade') kind = 'gossip';      // nobody to haggle with while you're away
@@ -578,7 +645,7 @@
       else if (tr.kind === 'known') sub = tr.len + ' steps · known route' + via;
       else if (tr.kind === 'first') sub = tr.len + ' steps · first trip' + via;
       else sub = (par && !d.seen ? d.dir + ' of ' + esc(par.name) + ' · ' : '') + tr.len + ' steps, ' + tr.lost + ' if lost · Survival DC ' + tr.dc + (tr.adv ? ' with advantage' : '') + via;
-      return '<div class="townrow"><button class="btn' + (!d.seen && open && tr ? ' primary' : '') + '" data-go="' + d.id + '"' + (cur || rest || !open || !tr ? ' disabled' : '') + '>' + esc(d.name) + ' <span class="muted">· ' + sizeName(d) + '</span><small>' + sub + '</small></button>' +
+      return '<div class="townrow"><button class="btn' + (!d.seen && open && tr ? ' primary' : '') + '" data-go="' + d.id + '"' + (cur || rest || !open || !tr ? ' disabled' : '') + '>' + esc(d.name) + ' <span class="muted">· ' + (d.seen || d.asked || d.size === 'base' ? sizeName(d) : 'ask around for details') + '</span><small>' + sub + '</small></button>' +
         (d.seen ? '<button class="btn small favbtn" data-fav="' + d.id + '" title="Favourite">' + (d.fav ? '★' : '☆') + '</button>' : '') + '</div>';
     }
     const byName = (a, b) => ((b.size === 'base') - (a.size === 'base')) || a.name.localeCompare(b.name);
@@ -607,10 +674,10 @@
       let h = '';
       const hd = here();
       if (t.at != null) {
-        h += '<div class="where"><b>' + esc(hd.name) + '</b><span class="muted">' + sizeName(hd) + ' in ' + esc(ZONES[t.at].name) + ' · monsters: stage ' + (t.at * STAGES_PER_ZONE + 1) + '–' + zoneTop(t.at) + ' strength</span></div>';
+        h += '<div class="where"><b>' + esc(hd.name) + '</b><span class="muted">🕒 ' + esc(timeText()) + '<br>' + sizeName(hd) + ' in ' + esc(ZONES[t.at].name) + ' · monsters: stage ' + (t.at * STAGES_PER_ZONE + 1) + '–' + zoneTop(t.at) + ' strength</span></div>';
       } else {
         const dest = t.wander && !hd.seen ? '???' : esc(hd.name);
-        h += '<div class="where"><b>' + esc(W()[t.fromTown] ? W()[t.fromTown].name : '?') + ' → ' + dest + '</b><span class="muted">now in ' + esc(ZONES[area()].name) + '</span></div>';
+        h += '<div class="where"><b>' + esc(W()[t.fromTown] ? W()[t.fromTown].name : '?') + ' → ' + dest + '</b><span class="muted">🕒 ' + esc(timeText()) + '<br>now in ' + esc(ZONES[area()].name) + ' · about ' + Math.ceil((t.len - t.step) / 25 * 10) / 10 + ' days to go</span></div>';
         h += '<div class="bar road"><i style="width:' + (t.step / t.len * 100) + '%"></i><span>step ' + t.step + ' / ' + t.len + '</span></div>';
       }
       if (rest) {
@@ -627,7 +694,9 @@
         const sb = api.storyButton ? api.storyButton() : ''; if (sb) btns.push(sb);
         if (has(hd, 'hall')) btns.push('<button class="btn primary" data-hall>🏛 Guild Hall<small>contracts, hirelings, maps, parts</small></button>');
         if (has(hd, 'tavern')) btns.push('<button class="btn primary" data-tavern>🍺 ' + esc(api.tavernName()) + '<small>the tavern: people, drinks, dice</small></button>');
-        if (!rest) btns.push('<button class="btn" data-camp>Rest at the inn<small>long rest, ' + api.innMinutes() + ' min</small></button>');
+        if (!rest) btns.push('<button class="btn" data-camp>Rest at the inn<small>long rest: 8 game hours, ' + api.innMinutes() + ' min</small></button>');
+        if (!rest) btns.push('<button class="btn" data-wait>Wait until morning<small>sleep at the inn till dawn, ' + api.innMinutes() + ' min</small></button>');
+        if (!rest) btns.push('<button class="btn" data-ask>❓ Ask around<small>2 game hours · CHA or INT</small></button>');
         if (has(hd, 'shop')) btns.push('<button class="btn" data-shop>Shop<small>potions and gear</small></button>');
       } else if (!rest && !t.hold) btns.push('<button class="btn" data-camp>Make camp<small>long rest, 16 min</small></button>');
       if (rest) btns.push('<button class="btn" data-breakcamp>' + (rest.kind === 'short' ? 'Stop resting' : t.at != null ? 'Leave the inn' : 'Break camp') + '<small>now, without the rest</small></button>');
@@ -681,6 +750,8 @@
       const st = p.querySelector('[data-story]'); if (st) st.onclick = () => api.storyTalk();
       const w = p.querySelector('[data-wander]'); if (w) w.onclick = wander;
       const c = p.querySelector('[data-camp]'); if (c) c.onclick = () => api.camp();
+      const wt = p.querySelector('[data-wait]'); if (wt) wt.onclick = () => api.camp(true);
+      const ak = p.querySelector('[data-ask]'); if (ak) ak.onclick = () => askAround(null);
       const bc = p.querySelector('[data-breakcamp]'); if (bc) bc.onclick = () => api.breakCamp();
       const tv = p.querySelector('[data-tavern]'); if (tv) tv.onclick = () => api.openTavern();
       const gh = p.querySelector('[data-hall]'); if (gh) gh.onclick = () => api.openHall();
@@ -705,6 +776,6 @@
     function bindQuests(p) { p.querySelectorAll('[data-claim]').forEach((b) => b.onclick = () => claim(b.dataset.claim)); }
 
     return { ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, panelQuests, bindQuests, allowed, makeQuest, randomType, zoneStage, ZONE_LEVEL,
-      here, townById, has, hear, buyMap, mapInfo, holdFor, spawnOf, event, groupOf, zoneTop, potionKey, checkDone, QUEST_ITEMS };
+      here, townById, has, hear, addTime, toMorning, gameDay, timeText, askAround, buyMap, mapInfo, holdFor, spawnOf, event, groupOf, zoneTop, potionKey, checkDone, QUEST_ITEMS };
   };
 })(window);
