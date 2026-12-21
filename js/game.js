@@ -4,6 +4,8 @@
   'use strict';
   const R = window.EFR, C = window.EFC, SP = window.EFS, FX = window.EFX;
   const $ = (id) => document.getElementById(id);
+  const A = window.EFA || { play() {}, music() {}, setMusic() {}, setSfx() {} };   // sound (js/audio.js)
+  const sfx = (n) => A.play(n);
   const SAVE_KEY = 'emberfall.save.v1';
   const SAVE_VERSION = 2;
   const STEP_SECONDS = 3;            // one step of a road (fights take their own time)
@@ -154,7 +156,7 @@
       S.level = L; recalc();
       S.res.hp = Math.min(stats.maxHp, S.res.hp + (stats.maxHp - before));
       toast('⬆ Level ' + L + '!' + (S.pendingAsi ? ' Ability Score Improvement ready' : ''));
-      FX.levelUp();
+      FX.levelUp(); sfx('levelup');
       dirty = true;
     }
   }
@@ -164,7 +166,7 @@
   function addItem(it, quiet) {
     if (it.rarity <= S.settings.autoSell || S.bag.length >= BAG_MAX) { S.gold += it.value; if (!quiet) toast('Sold ' + rarSpan(it) + ' +' + it.value + 'g'); return 'sold'; }
     S.bag.push(it); dirty = true;
-    if (!quiet) toast('Found ' + rarSpan(it));
+    if (!quiet) { toast('Found ' + rarSpan(it)); sfx('item'); }
     return 'kept';
   }
   const rarSpan = (it) => '<b style="color:' + R.RARITIES[it.rarity].color + '">' + esc(it.name) + '</b>';
@@ -189,6 +191,7 @@
   function enterTown() { FX.setMonster(null); showZone(); setPhase('town', ZONES[S.travel.at].name); dirty = true; }
   function doStep() {
     const r = Wd.rollStep(false);
+    sfx('step');
     showZone(); dirty = true;
     if (!r) { if (!checkRest()) setPhase('road'); return; }
     if (r.fight) { B.m = r.fight; B.monHpShown = B.m.hp; FX.setMonster(B.m); setPhase('walk'); }
@@ -199,6 +202,7 @@
   function holdUp(fresh) {
     const h = S.travel.hold;
     B.m = h.m; B.monHpShown = h.m.hp; FX.setMonster(h.m); setPhase('hold');
+    if (fresh) sfx('rare');
     if (fresh && !document.hidden) askHold();
     dirty = true;
   }
@@ -233,14 +237,14 @@
     if (m.boss || m.rare || Math.random() < R.DROP_CHANCE) { it = dropItem(m.crIndex, !!(m.boss || m.rare)); kept = addItem(it, true); }
     Wd.onKill(m);
     Wd.say(m.name + ' defeated: +' + fmt(xp) + ' XP, +' + fmt(S.gold - g0) + ' gold' + (it ? ', ' + it.name + (kept === 'sold' ? ' (sold)' : '') : '') + '.', 'g');
-    if (it && kept === 'kept' && !m.boss && !m.rare) toast('Found ' + rarSpan(it));
+    if (it && kept === 'kept' && !m.boss && !m.rare) { toast('Found ' + rarSpan(it)); sfx('item'); }
     return { xp, gold: S.gold - g0, it, kept };
   }
   function endIdleFight() {
     const f = B.f, m = B.m;
     if (f.won) {
       winRewards(m);
-      FX.label('+' + fmt(m.gold) + 'g', 'monster', '#ffd23a');
+      FX.label('+' + fmt(m.gold) + 'g', 'monster', '#ffd23a'); setTimeout(() => sfx('coin'), 350);
       if (f.heroDown) { goDown('The burst drops you to 0 hit points.'); return; }
       B.m = null;
       if (!checkRest()) setPhase('road');
@@ -302,6 +306,7 @@
     const left = S.rest.until - Date.now();
     if (left <= 0) { finishRest(); return; }
     const sec = Math.ceil(left / 1000);
+    if (Math.random() < 0.03) sfx('crackle');
     if (sec !== restSec) { restSec = sec; FX.phaseText(restText()); if (tab === 'map') dirty = true; }
   }
 
@@ -324,6 +329,8 @@
     if (e.t === 'attack') {
       const r = e.res;
       FX.die(r.natural, heroSide ? 'hero' : 'monster', r.natural === 20 || (r.crit && r.hit), r.natural === 1);
+      sfx('dice');
+      setTimeout(() => sfx(heroSide ? (r.hit ? (r.crit ? 'crit' : 'hit') : 'miss') : r.shielded ? 'shield' : r.hit ? 'hurt' : 'miss'), 280);
       if (heroSide) {
         const dmg = e.took ? e.took.n : r.dmg;
         FX.heroStrike({ fx: e.fx || 'melee', hit: r.hit, crit: r.crit, dmg, dmgType: e.dmgType || (stats.weapon && stats.weapon.type), note: e.took && e.took.note }, () => {
@@ -337,24 +344,25 @@
         });
       }
     } else if (e.t === 'special') {
-      FX.label(e.label, 'monster', '#ff8a5a');
+      FX.label(e.label, 'monster', '#ff8a5a'); sfx(e.dmgType === 'fire' ? 'fire' : 'special');
       FX.monStrike({ special: true, kind: e.kind, stun: e.stun, hit: e.hit !== false, dmg: e.dmg, dmgType: e.dmgType }, () => { B.heroHpShown = Math.max(0, B.heroHpShown - e.dmg); done(); });
     } else if (e.t === 'heal') {
       B.heroHpShown = Math.min(C.maxHp(stats, S.res), B.heroHpShown + e.amt);
-      FX.heal(e.amt, e.fx === 'potion');
+      FX.heal(e.amt, e.fx === 'potion'); sfx('heal');
       setTimeout(done, 500);
     } else if (e.t === 'buff') {
       FX.label(e.label, 'hero');
       if (e.fx === 'rage') FX.rage(true);
+      sfx('buff');
       setTimeout(done, 350);
     } else if (e.t === 'spell') {
-      if (e.fx === 'shield') { FX.shieldUp(); FX.label('Shield', 'hero', '#8ad0ff'); setTimeout(done, 300); return; }
+      if (e.fx === 'shield') { FX.shieldUp(); sfx('shield'); FX.label('Shield', 'hero', '#8ad0ff'); setTimeout(done, 300); return; }
       if (!e.fx) { FX.label(e.label, 'hero', '#ffb347'); setTimeout(done, 300); return; }  // Scorching Ray: its rays follow
-      FX.label(e.label, 'hero', '#ffb347');
+      FX.label(e.label, 'hero', '#ffb347'); sfx(e.fx === 'fireball' || e.fx === 'breath' || e.fx === 'rebuke' ? 'fire' : 'spell');
       const darts = e.rolls ? e.rolls.length : 3;
       FX.heroStrike({ fx: e.fx, hit: e.dmg > 0, crit: false, dmg: e.dmg, dmgType: e.dmgType || 'fire', darts }, () => { B.monHpShown = Math.max(0, B.monHpShown - e.dmg); done(); });
     } else if (e.t === 'kill') {
-      FX.kill(B.m && B.m.gold);
+      FX.kill(B.m && B.m.gold); sfx('kill');
       setTimeout(done, 700);
     } else if (e.t === 'note' && e.kind === 'stunned') {
       FX.label(e.text.split(':')[0], 'hero', '#c8a0ff'); setTimeout(done, 600);
@@ -368,7 +376,7 @@
       FX.label(e.kind === 'split' ? 'Splits!' : e.kind === 'revive' ? 'The other half!' : 'Undead Fortitude!', 'monster', '#ffcf6b');
       FX.monsterEvent(e.kind); setTimeout(done, 600);
     } else if (e.t === 'down') {
-      B.heroHpShown = 0; setTimeout(done, 300);
+      B.heroHpShown = 0; sfx('down'); setTimeout(done, 300);
     } else setTimeout(done, 200);
   }
   function eventText(e) {
@@ -743,7 +751,7 @@
     const old = S.equip[it.slot];
     S.bag.splice(idx, 1);
     if (old) S.bag.push(old);
-    S.equip[it.slot] = it;
+    S.equip[it.slot] = it; sfx('equip');
     const hpWas = stats.maxHp; recalc();
     if (stats.maxHp > hpWas) S.res.hp += stats.maxHp - hpWas;
     dirty = true; save();
@@ -785,6 +793,8 @@
     const sell = S.settings.autoSell;
     let h = '<h3>Settings</h3>';
     h += '<div class="row"><label class="tog"><input type="checkbox" data-set="autoPotion"' + (S.settings.autoPotion ? ' checked' : '') + '> Drink potions in idle fights below 30% HP</label></div>';
+    h += '<div class="row"><label class="tog"><input type="checkbox" data-set="music"' + (S.settings.music !== false ? ' checked' : '') + '> Music</label></div>';
+    h += '<div class="row"><label class="tog"><input type="checkbox" data-set="sfx"' + (S.settings.sfx !== false ? ' checked' : '') + '> Sound effects</label></div>';
     h += '<div class="row"><span>Auto-sell new drops</span><select data-autosell>' +
       '<option value="-1"' + (sell === -1 ? ' selected' : '') + '>Off</option>' +
       R.RARITIES.slice(0, 3).map((r, i) => '<option value="' + i + '"' + (sell === i ? ' selected' : '') + '>' + r.name + (i ? ' and below' : '') + '</option>').join('') + '</select></div>';
@@ -812,15 +822,15 @@
     p.querySelectorAll('[data-pot]').forEach((b) => b.onclick = () => {
       const pt = R.POTIONS.find((x) => x.key === b.dataset.pot), n = +b.dataset.n;
       if (S.gold < pt.price * n) return;
-      S.gold -= pt.price * n; S.res.potions[pt.key] = (S.res.potions[pt.key] || 0) + n; dirty = true;
+      sfx('buy'); S.gold -= pt.price * n; S.res.potions[pt.key] = (S.res.potions[pt.key] || 0) + n; dirty = true;
     });
     p.querySelectorAll('[data-buy]').forEach((b) => b.onclick = () => {
       const i = +b.dataset.buy, it = S.shop.items[i];
       if (!it || S.gold < it.price || S.bag.length >= BAG_MAX) return;
-      S.gold -= it.price; S.shop.items.splice(i, 1); delete it.price; S.bag.push(it); toast('Bought ' + rarSpan(it)); dirty = true;
+      sfx('buy'); S.gold -= it.price; S.shop.items.splice(i, 1); delete it.price; S.bag.push(it); toast('Bought ' + rarSpan(it)); dirty = true;
     });
     const rk = p.querySelector('[data-restock]'); if (rk) rk.onclick = () => { if (S.gold >= restockCost()) { S.gold -= restockCost(); restockShop(); } };
-    p.querySelectorAll('[data-set]').forEach((c) => c.onchange = () => { S.settings[c.dataset.set] = c.checked; save(); });
+    p.querySelectorAll('[data-set]').forEach((c) => c.onchange = () => { S.settings[c.dataset.set] = c.checked; applySound(); save(); });
     const as = p.querySelector('[data-autosell]'); if (as) as.onchange = () => { S.settings.autoSell = +as.value; save(); };
     const rsBtn = p.querySelector('[data-reset]'); if (rsBtn) rsBtn.onclick = () => modal('<h3>Start over?</h3><p>This deletes ' + esc(S.name) + ', all gear and gold. It cannot be undone.</p>', [
       { text: 'Keep playing', primary: true }, { text: 'Delete and start over', fn: () => { S = null; localStorage.removeItem(SAVE_KEY); location.reload(); } }]);
@@ -1003,12 +1013,22 @@
   // ---------- the world: zone maps and the quest board (js/world.js) ----------
   const Wd = window.EFWorld({
     R, C, FX, ZONES, VERSIONS, BOOK_NAMES, esc, fmt, rarSpan, toast, modal, addItem, dropItem, gainGold, gainXp, gotoTab, save,
-    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, BAG_MAX,
+    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, BAG_MAX, sfx,
     dirty: () => { dirty = true; },
     setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
     onRoad: () => { resume(); dirty = true; },
-    onTown: (z, isNew, sim) => { restockShop(true); if (!sim) { toast((isNew ? '🏘 New town: ' : '🏘 ') + ZONES[z].name); enterTown(); } },
+    onTown: (z, isNew, sim) => { restockShop(true); if (!sim) { sfx('town'); toast((isNew ? '🏘 New town: ' : '🏘 ') + ZONES[z].name); enterTown(); } },
   });
+
+  // ---------- sound ----------
+  function applySound() { A.setMusic(S.settings.music !== false); A.setSfx(S.settings.sfx !== false); }
+  // which theme plays: boss fights (and a boss waiting), town and rests, or the area you walk in
+  function musicNow() {
+    if (BF.on || B.phase === 'hold') return 'boss';
+    if (S.rest || B.phase === 'town') return 'town';
+    return ['meadows', 'cinder', 'crypt', 'peak'][Wd.area()] || 'meadows';
+  }
+  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('button, .cell, select, input')) sfx('click'); }, true);
 
   // ---------- start + main loop ----------
   let last = 0, dailyT = 0;
@@ -1017,6 +1037,7 @@
     if (S) {
       if (B.mode === 'idle') tickIdle(dt);
       dailyT += dt; if (dailyT > 5) { dailyT = 0; if (Wd.daily()) { toast('📜 New quests on the board'); dirty = true; } }
+      A.music(musicNow());
       draw(dt);
       hud();
       if (dirty && !BF.on) renderPanel();
@@ -1024,7 +1045,7 @@
     requestAnimationFrame(frame);
   }
   function startGame() {
-    Wd.ensure();
+    Wd.ensure(); applySound();
     recalc();
     if (!S.res.slots) C.longRest(S.res, stats);
     B.heroHpShown = S.res.hp;

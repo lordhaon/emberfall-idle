@@ -88,6 +88,7 @@
       daily();
     }
     const T = () => S().travel;
+    const sfx = (n) => api.sfx && api.sfx(n);
     function say(text, cls) {
       const t = T(); if (!t) return;
       t.log.push({ t: text, c: cls || '' }); if (t.log.length > 40) t.log.shift();
@@ -188,7 +189,7 @@
           line += ': ' + (1 + z) + 'd6 = ' + n + ' damage.';
         }
       }
-      if (!sim) say(line, cls);
+      if (!sim) { say(line, cls); sfx('dice'); setTimeout(() => sfx(cls === 'g' ? 'coin' : ev.lose === 'hurt' ? 'hurt' : 'deny'), 350); }
       return null;
     }
 
@@ -196,6 +197,7 @@
     function findItem(z, sim) {
       const s = S(), cr = R.stageCrIndex(zoneTop(z)), ref = R.makeMonster(cr, {});
       const r = Math.random();
+      if (!sim) sfx(r < 0.8 ? 'coin' : 'item');
       if (r < 0.5) { const g = Math.round(ref.gold * rint(1, 3)); api.gainGold(g); if (!sim) say('Something glints in the dirt: a lost purse, +' + fmt(g) + ' gold.', 'g'); return null; }
       if (r < 0.8) { const k = potionKey(z); s.res.potions[k] = (s.res.potions[k] || 0) + 1; if (!sim) say('You find a ' + potionName(k) + ', still corked.', 'g'); return null; }
       const it = api.dropItem(cr, false), kept = api.addItem(it, true);
@@ -208,7 +210,7 @@
       const s = S(), st = stats(), dc = 10 + z * 2, cr = R.stageCrIndex(zoneTop(z));
       if (Math.random() < MIMIC_CHANCE) {
         const m = api.makeMonster('mimic', z, zoneTop(z));
-        if (!sim) say('A chest sits by the road. You reach for the lid, and it opens its mouth. Mimic!', 'm');
+        if (!sim) { say('A chest sits by the road. You reach for the lid, and it opens its mouth. Mimic!', 'm'); sfx('mimic'); }
         return { fight: m };
       }
       const lockBonus = st.mods.dex + (st.cls === 'rogue' ? st.prof : 0);
@@ -223,13 +225,14 @@
         if (Math.random() < 0.35) { const it = api.dropItem(cr, false), kept = api.addItem(it, true); parts.push(it.name + (kept === 'sold' ? ' (sold)' : '')); if (sim && kept === 'kept') sim.items.push(it); }
         line += ' Inside: ' + parts.join(', ') + '.';
       }
-      if (!sim) say(line, 'g');
+      if (!sim) { say(line, 'g'); sfx(pickOk || forceOk ? 'chest' : 'locked'); }
       return null;
     }
     // ---------- NPCs: a trader, someone who needs help, gossip, a healer ----------
     function npc(z, sim) {
       const s = S(), t = T(), st = stats();
       let kind = pick(['trade', 'help', 'gossip', 'heal']);
+      if (!sim) sfx('npc');
       if (kind === 'help' && t.help) kind = 'gossip';
       if (sim && kind === 'trade') kind = 'gossip';      // nobody to haggle with while you're away
       if (kind === 'trade') {
@@ -341,10 +344,11 @@
       if (r.potions) { s.res.potions[r.potionKey] = (s.res.potions[r.potionKey] || 0) + r.potions; parts.push(r.potions + ' × ' + potionName(r.potionKey)); }
       if (r.gear) { const it = R.makeItem(R.lootRarity(r.cr, q.bonus), null, null, r.cr); const kept = api.addItem(it, true); parts.push(api.rarSpan(it) + (kept === 'sold' ? ' (bag full, sold)' : '')); }
       s.quests.log = s.quests.log.filter((x) => !x.claimed);
+      sfx('quest');
       api.modal('<h3>Quest complete</h3><p><b>' + esc(q.title) + '</b></p><p>' + parts.join('<br>') + '</p>', [{ text: 'OK', primary: true }]);
       api.dirty(); api.save();
     }
-    function checkDone(q, sim) { if (q.have >= q.need && !q.done) { q.done = true; if (!sim) api.toast('✔ Quest done: ' + esc(q.title) + ' (claim it in Quests)'); } }
+    function checkDone(q, sim) { if (q.have >= q.need && !q.done) { q.done = true; if (!sim) { api.toast('✔ Quest done: ' + esc(q.title) + ' (claim it in Quests)'); sfx('quest'); } } }
     // a monster died (idle fight, hand fight, offline)
     function onKill(m, sim) {
       const s = S(); if (!s || !s.quests) return;
@@ -390,7 +394,7 @@
       else if (o.type === 'skip') { s.skips = s.skips || { short: 0, long: 0 }; s.skips[o.kind]++; }
       else if (o.type === 'boost') { s.boosts = s.boosts || {}; s.boosts[o.key] = Math.max(Date.now(), s.boosts[o.key] || 0) + BOOST_MS; }
       say('Token shop: you trade ' + o.price + ' token' + (o.price > 1 ? 's' : '') + ' for ' + offerName(o) + '.', 'g');
-      api.toast('🎟 ' + esc(offerName(o))); api.save();
+      api.toast('🎟 ' + esc(offerName(o))); sfx('buy'); api.save();
     }
     function tokenShopHtml() {
       const s = S();

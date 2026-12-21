@@ -6,6 +6,7 @@ A hybrid idle / turn-based pixel-fantasy RPG for Android, on D&D 5e-style dice r
 - `index.html` — layout and styles.
 - `js/rules.js` — dice, six ability scores, races and subraces, the four classes, 5e weapons and armor, monsters by challenge rating, gear, potions. Balance knobs are near the top of the monster section: `SOLO_HP`, `SOLO_DMG`, `XP_MULT`, `GOLD_MULT`, `BOSS_STEP`, `BOSS_HP`, `stageCrIndex`.
 - `js/world.js` — travel and quests: roads between the four towns, what each step rolls (odds in `ODDS`), chests and the Mimic, NPCs, rares and bosses, narration lines, and the daily quest board.
+- `js/audio.js` — sound: chiptune effects and one music loop per area (plus boss and town/rest), all synthesized with Web Audio; no audio files.
 - `js/combat.js` — turns, rests, the idle hero's choices. Shared by idle fights, the boss fight and offline progress.
 - `js/main.js` — start-up: loads the pixelfx scene (ES module), then `game.js`.
 - `js/scene.js` — the battle scene drawn with pixelfx: zone backdrop, hero, monsters, and every hit, spell and number as a pixelfx effect. `window.EFX`.
