@@ -154,7 +154,7 @@
 
   // ---------- rewards ----------
   function gainXp(n) {
-    n = Math.round(n * boost('xp') * Bg.xpMult());
+    n = Math.round(n * boost('xp') * Bg.xpMult() * Pt.xpMult());
     if (S.level >= R.MAX_LEVEL) { S.xp += n; return; }
     S.xp += n;
     const L = R.levelForXp(S.xp);
@@ -169,9 +169,10 @@
     }
   }
   const boost = (k) => (S.boosts && S.boosts[k] > Date.now() ? 1.5 : 1);   // token-shop boosts
-  function gainGold(n) { S.gold += Math.round(n * (1 + (stats.gold || 0) / 100) * boost('gold')); }
+  function gainGold(n) { S.gold += Pt.takeCut(Math.round(n * (1 + (stats.gold || 0) / 100) * boost('gold') * Pt.xpMult())); }
   // add an item to the bag, or sell it if auto-sell says so or the bag is full; returns 'kept' or 'sold'
   function addItem(it, quiet) {
+    if (it.rarity > S.settings.autoSell && Pt.firstPick(it)) return 'claimed';
     if (it.rarity <= S.settings.autoSell || Bg.full()) { S.gold += it.value; if (!quiet) toast('Sold ' + rarSpan(it) + ' +' + it.value + 'g'); return 'sold'; }
     S.bag.push(it); dirty = true;
     if (!quiet) { toast('Found ' + rarSpan(it)); sfx('item'); }
@@ -228,14 +229,14 @@
   }
   function startFight() {
     setPhase('fight'); noteBeast(B.m);
-    B.f = C.newFight(stats, S.res, B.m, { boss: !!B.m.boss });
+    B.f = C.newFight(stats, S.res, B.m, { boss: !!B.m.boss, allies: Pt.allies() }); FX.setAllies(Pt.sceneList());
     B.heroHpShown = S.res.hp;
     log((B.f.heroFirst ? 'You act first' : B.m.name + ' acts first') + ' (initiative ' + B.f.heroInit + ' vs ' + B.f.monInit + ').');
     B.nextSide = B.f.heroFirst ? 'hero' : 'monster';
   }
   function nextTurn() {
     const f = B.f;
-    if (B.nextSide === 'hero') { C.heroTurn(f, C.idleChoice(f, S.settings)); B.nextSide = 'monster'; }
+    if (B.nextSide === 'hero') { C.heroTurn(f, C.idleChoice(f, S.settings), { autoPotion: true }); B.nextSide = 'monster'; }
     else { C.monsterTurn(f); B.nextSide = 'hero'; }
     B.queue.push(...f.events); f.events.length = 0;
   }
@@ -256,7 +257,9 @@
     if (m.boss || m.rare || Math.random() < R.DROP_CHANCE) { it = dropItem(m.crIndex, !!(m.boss || m.rare)); kept = addItem(it, true); }
     Wd.onKill(m);
     Bg.holdingDrop(m);
-    Wd.say(m.name + ' defeated: +' + fmt(xp) + ' XP, +' + fmt(S.gold - g0) + ' gold' + (it ? ', ' + it.name + (kept === 'sold' ? ' (sold)' : '') : '') + '.', 'g', 'fight');
+    Pt.onWin(m);
+    Wd.say(m.name + ' defeated: +' + fmt(xp) + ' XP, +' + fmt(S.gold - g0) + ' gold' + (it ? ', ' + it.name + (kept === 'sold' ? ' (sold)' : kept === 'claimed' ? ' (claimed by ' + Pt.comp().name + ')' : '') : '') + '.', 'g', 'fight');
+    if (m.rescue) Pt.rescued(m);
     if (it && kept === 'kept' && !m.boss && !m.rare) { toast('Found ' + rarSpan(it)); sfx('item'); }
     return { xp, gold: S.gold - g0, it, kept };
   }
@@ -265,11 +268,19 @@
     if (f.won) {
       winRewards(m);
       FX.label('+' + fmt(m.gold) + 'g', 'monster', '#ffd23a'); setTimeout(() => sfx('coin'), 350);
-      if (f.heroDown) { goDown('The burst drops you to 0 hit points.'); return; }
+      const fell = Pt.afterFight();
+      FX.setAllies(Pt.sceneList());
+      if (f.heroDown || S.res.hp <= 0 || fell) { partyCamp(); return; }
       B.m = null;
       if (!checkRest()) setPhase('road');
-    } else goDown('You drop to 0 hit points.');
+    } else { Pt.afterFight(); goDown('Your party is down.'.replace('Your party is', Pt.comp() ? 'Your whole party is' : 'You are')); }
     dirty = true;
+  }
+  // the fight is won but someone fell: the party makes camp (a long rest)
+  function partyCamp() {
+    B.m = null; S.res.hp = Math.max(1, S.res.hp); B.heroHpShown = S.res.hp;
+    Wd.say('The fight is won, but someone in your party fell. You make camp to recover.', 'm', 'fight');
+    startRest('long');
   }
   function goDown(why) {
     S.stats.downs++; S.travel.hold = null;
@@ -278,8 +289,10 @@
     dirty = true;
   }
   function handFightEnd(won, fled, m) {
+    const fell = !fled && Pt.afterFight(); FX.setAllies(Pt.sceneList());
     if (won) {
       const r = winRewards(m);
+      if (S.res.hp <= 0 || fell) { modal('<h3>Victory!</h3><p>' + esc(m.name) + ' is defeated, but your party took a beating.</p><p>+' + fmt(r.xp) + ' XP · +' + fmt(r.gold) + ' gold</p>', [{ text: 'Make camp', primary: true }]); partyCamp(); return; }
       modal('<h3>Victory!</h3><p>' + esc(m.name) + ' is defeated.</p><p>+' + fmt(r.xp) + ' XP · +' + fmt(r.gold) + ' gold</p>' + (r.it ? '<p>Loot: ' + rarSpan(r.it) + (r.kept === 'sold' ? ' (bag full, sold)' : '') + '</p>' : ''), [{ text: 'Onward', primary: true }]);
       if (!checkRest()) resume();
     } else if (fled) { Wd.say('You slip away from ' + m.name + '.', '', 'fight'); resume(); }
@@ -305,13 +318,13 @@
   function finishRest(sim) {
     const r = S.rest; S.rest = null;
     if (r.kind === 'short') {
-      const rolls = C.shortRest(S.res, stats);
+      const rolls = C.shortRest(S.res, stats); Pt.rest('short');
       Bg.restEnd('short', r.stew, sim);
       if (!sim) Wd.say('Short rest over: ' + (rolls.length ? 'hit dice [' + rolls.join(', ') + '] +CON each' : 'no hit dice left') + ', now ' + S.res.hp + ' HP.', 'g');
       if (below()) { startRest('long', r.until, sim); return; }
     } else {
       Bg.restEnd('long', r.stew, sim); recalc();
-      C.longRest(S.res, stats);
+      C.longRest(S.res, stats); Pt.rest('long'); if (!sim) FX.setAllies(Pt.sceneList());
       if (!sim) Wd.say('Long rest over: hit points, spells and abilities restored.', 'g');
     }
     if (!sim) { B.heroHpShown = S.res.hp; resume(); save(); }
@@ -367,7 +380,7 @@
   function attackLine(e) {
     const r = e.res, heroSide = e.who === 'hero';
     const rolls = r.d20.rolls.length > 1 ? 'd20 [' + r.d20.rolls.join(', ') + '] → ' + r.natural : 'd20 ' + r.natural;
-    let line = (heroSide ? (e.label || 'Attack') : (B.m ? B.m.name + (B.m.attackName ? ' (' + B.m.attackName + ')' : '') : 'Monster')) + ': ' + rolls + ' ' + sign(r.total - r.natural) + ' = ' + r.total + ' vs AC ' + e.ac;
+    let line = (heroSide ? (e.actorName ? e.actorName + ' · ' : '') + (e.label || 'Attack') : (B.m ? B.m.name + (B.m.attackName ? ' (' + B.m.attackName + ')' : '') : 'Monster') + (e.actorName ? ' → ' + e.actorName : '')) + ': ' + rolls + ' ' + sign(r.total - r.natural) + ' = ' + r.total + ' vs AC ' + e.ac;
     if (r.shielded) return line + ', Shield turns it into a miss';
     if (!r.hit) return line + (r.natural === 1 ? ', natural 1, miss' : ', miss');
     line += (r.crit ? ', CRIT! ' : ', hit. ') + r.dmgText + ' = ' + r.dmg + (r.sneak ? ' (Sneak Attack)' : '');
@@ -379,6 +392,7 @@
   function playEvent(e, done) {
     const heroSide = e.who === 'hero';
     done = done || (() => {});
+    if (e.actor) return playAllyEvent(e, done);
     if (e.t === 'attack') {
       const r = e.res;
       FX.die(r.natural, heroSide ? 'hero' : 'monster', r.natural === 20 || (r.crit && r.hit), r.natural === 1);
@@ -432,7 +446,28 @@
       B.heroHpShown = 0; sfx('down'); setTimeout(done, 300);
     } else setTimeout(done, 200);
   }
+  // a companion's or escort's event: drawn on them, not the hero
+  function playAllyEvent(e, done) {
+    const key = e.actor, heroSide = e.who === 'hero';
+    if (e.t === 'attack') {
+      const r = e.res;
+      sfx('dice'); setTimeout(() => sfx(heroSide ? (r.hit ? (r.crit ? 'crit' : 'hit') : 'miss') : r.hit ? 'hurt' : 'miss'), 280);
+      if (heroSide) { const dmg = e.took ? e.took.n : r.dmg; FX.allyStrike(key, { fx: e.fx, hit: r.hit, crit: r.crit, dmg, dmgType: e.dmgType }, () => { if (r.hit) B.monHpShown = Math.max(0, B.monHpShown - dmg); done(); }); }
+      else FX.strikeAlly(key, { hit: r.hit, crit: r.crit, dmg: r.taken }, done);
+    } else if (e.t === 'special') {
+      FX.label(e.label, 'monster', '#ff8a5a'); sfx('special');
+      FX.strikeAlly(key, { special: true, hit: e.hit !== false, dmg: e.dmg }, done);
+    } else if (e.t === 'spell' && heroSide && e.fx !== 'shield' && e.dmg != null) {
+      FX.label(e.label, 'hero', '#ffb347'); sfx('spell');
+      FX.allyStrike(key, { fx: 'spell', hit: e.dmg > 0, dmg: e.dmg }, () => { B.monHpShown = Math.max(0, B.monHpShown - e.dmg); done(); });
+    } else if (e.t === 'heal') { FX.allyHeal(key, e.amt); sfx('heal'); setTimeout(done, 400); }
+    else if (e.t === 'allyDown') { FX.allyDown(key, true); sfx('down'); setTimeout(done, 400); }
+    else if (e.t === 'kill') { FX.kill(B.m && B.m.gold); sfx('kill'); setTimeout(done, 700); }
+    else if (e.t === 'buff') { FX.label(e.label, 'hero'); sfx('buff'); setTimeout(done, 300); }
+    else setTimeout(done, 150);
+  }
   function eventText(e) {
+    if (e.actorName && e.who === 'hero' && e.t !== 'attack' && e.text) return e.actorName + ': ' + e.text;
     if (e.t === 'attack') {
       if (e.who === 'hero' && e.res.hit) {
         const r = e.res;
@@ -462,7 +497,7 @@
       if (B.gap > 0) return;
       if (B.queue.length) {
         const e = B.queue.shift();
-        if (e.t === 'attack' || e.text) log(e.t === 'attack' ? attackLine(e) : e.text);
+        if (e.t === 'attack' || e.text) log(e.t === 'attack' ? attackLine(e) : eventText(e));
         if (e.t === 'kill') log(B.m.name + ' is defeated!');
         playing = true;
         playEvent(e, () => { playing = false; B.gap = e.t === 'attack' ? 0.22 : 0.12; });
@@ -481,7 +516,7 @@
     BF.on = true; BF.ctx = ctx; B.mode = 'boss';
     B.m = m; B.monHpShown = B.m.hp; B.heroHpShown = S.res.hp; B.queue = [];
     FX.setMonster(B.m); setPhase('fight');
-    BF.f = C.newFight(stats, S.res, B.m, { boss: !!B.m.boss });
+    BF.f = C.newFight(stats, S.res, B.m, { boss: !!B.m.boss, allies: Pt.allies() }); FX.setAllies(Pt.sceneList());
     BF.bonus = null; BF.reckless = false; BF.busy = true;
     $('idleui').style.display = 'none'; $('tabs').style.display = 'none'; $('app').classList.remove('collapsed'); $('bossui').classList.add('on');
     $('bosslog').innerHTML = '';
@@ -531,7 +566,9 @@
     playBossEvents(() => {
       B.heroHpShown = S.res.hp; B.monHpShown = B.m.hp;
       if (BF.f.over) return bossEnd();
-      BF.busy = false; renderBossActions();
+      BF.busy = false;
+      if (S.res.hp <= 0) { setTimeout(() => bossAct('attack'), 400); return; }   // you are down: your party fights on
+      renderBossActions();
     });
   }
   function bossFlee() {
@@ -540,7 +577,7 @@
       { text: 'Stay' }, { text: 'Flee', primary: true, fn: () => { BF.f.over = true; BF.f.won = false; bossEnd(true); } }]);
   }
   function bossEnd(fled) {
-    const won = BF.f.won && !BF.f.heroDown, m = B.m, ctx = BF.ctx;
+    const won = BF.f.won && (!BF.f.heroDown || BF.f.allies.length > 0), m = B.m, ctx = BF.ctx;
     setTimeout(() => {
       BF.on = false; BF.ctx = null; B.mode = 'idle';
       $('bossui').classList.remove('on'); $('idleui').style.display = ''; $('tabs').style.display = '';
@@ -634,6 +671,7 @@
     if (S.exhaust) chips.push(['😫', S.exhaust, 'Exhaustion ' + S.exhaust + ': eat a ration on a long rest to lift a level']);
     if (stats.fedHit || Bg.xpMult() > 1) chips.push(['🍖', 1, 'Well fed']);
     chips.push(['🍞', S.food ? S.food.rations : 0, 'Rations: one per 50 road steps']);
+    const pc = Pt.comp(); if (pc) { const mx = C.maxHp(Pt.statsOf(pc), pc.res); chips.push(['🤝', pc.res.hp, pc.name + ': ' + pc.res.hp + ' / ' + mx + ' HP' + (pc.refuse ? ' (refusing to fight)' : '')]); }
     const pots = R.POTIONS.reduce((a, p) => a + (res.potions[p.key] || 0), 0);
     chips.push(['🧪', pots, 'Healing potions']);
     $('chips').innerHTML = chips.map(([i, n, tip]) => '<span class="chip' + (n ? ' on' : '') + '" data-tip="' + esc(tip) + '">' + i + (n === 1 && tip.indexOf('potion') < 0 && i !== '🎲' ? '' : n) + '</span>').join('');
@@ -650,30 +688,27 @@
     if (on && !d) b.insertAdjacentHTML('beforeend', '<span class="dot"></span>'); else if (!on && d) d.remove();
   }
   $('chips').onclick = (e) => { const c = e.target.closest('.chip'); if (c) toast(c.dataset.tip); };
-  let tab = 'hero', heroSub = 'hero', lastPanel = '', tavernOpen = false, buffWas = '';
+  let tab = 'hero', heroSub = 'hero', lastPanel = '', tavernOpen = false, hallOpen = false, buffWas = '', viewId = 'hero';
   const questReady = () => !!(S.quests && S.quests.log.some((q) => q.done && !q.claimed));
   // the Hero tab holds three pages: the hero, gear and quests
   function heroTabs() {
     const subs = [['hero', 'Hero', S.pendingAsi], ['gear', 'Gear', false], ['bag', 'Bag', !S.food || !S.food.rations], ['quests', 'Quests', questReady()]];
     return '<div class="subtabs">' + subs.map(([k, n, dot]) => '<button data-sub="' + k + '"' + (k === heroSub ? ' class="on"' : '') + '>' + n + (dot ? ' <span class="sdot"></span>' : '') + '</button>').join('') + '</div>';
   }
-  function partyPanel() {
-    return '<h3>Party & Guild</h3><p class="muted">Coming with online play.</p>' +
-      '<div class="quest"><b>Party</b><div class="qd muted">Adventure with other heroes. Not open yet.</div></div>' +
-      '<div class="quest"><b>Guild</b><div class="qd muted">Join or found a guild. Not open yet.</div></div>';
-  }
+
   function renderPanel() {
     dirty = false;
     const p = $('panel');
-    const html = tab === 'hero' ? heroTabs() + (heroSub === 'gear' ? gearPanel() : heroSub === 'bag' ? bagPanel() : heroSub === 'quests' ? Wd.panelQuests() : heroPanel())
-      : tab === 'party' ? partyPanel() : tab === 'map' ? (tavernOpen && S.travel.at != null ? Tv.html() : (tavernOpen = false, Wd.panelMap())) : tab === 'shop' ? shopPanel() : menuPanel();
+    const html = tab === 'hero' ? heroTabs() + (heroSub === 'gear' ? gearPanel() : heroSub === 'bag' ? bagPanel() : heroSub === 'quests' ? Wd.panelQuests() : V().isHero ? memberBar() + heroPanel() : memberBar() + compHeroPanel())
+      : tab === 'party' ? Pt.panelHtml() : tab === 'map' ? (S.travel.at != null && hallOpen ? Pt.hallHtml() : tavernOpen && S.travel.at != null ? Tv.html() : (tavernOpen = hallOpen = false, Wd.panelMap())) : tab === 'shop' ? shopPanel() : menuPanel();
     if (html === lastPanel) return;
     lastPanel = html;
     p.innerHTML = html;
     bindPanel();
     p.querySelectorAll('[data-sub]').forEach((b) => b.onclick = () => { heroSub = b.dataset.sub; renderPanel(); });
     if (tab === 'hero' && heroSub === 'quests') Wd.bindQuests(p);
-    if (tab === 'map') { if (tavernOpen) Tv.bind(p); else Wd.bindMap(p); }
+    if (tab === 'map') { if (hallOpen) Pt.bindHall(p); else if (tavernOpen) Tv.bind(p); else Wd.bindMap(p); }
+    if (tab === 'party') Pt.bindPanel(p);
   }
   const avgTurn = (s) => {
     let per = R.avgDice(s.dice, s.dmgBonus) + (s.fireDice ? s.fireDice * 3.5 : 0);
@@ -750,24 +785,24 @@
   }
   function cellHtml(it, attrs, label) {
     if (!it) return '<div class="cell empty" ' + (attrs || '') + '><img src="' + itemIcon(null, label) + '" alt=""><span class="lbl">' + R.POS_NAMES[label] + '</span></div>';
-    const up = isUpgrade(it) ? '<span class="up">▲</span>' : '', bad = R.canUse(S.cls, it) ? '<span class="up" style="color:var(--bad)">✕</span>' : '';
+    const up = isUpgrade(it) ? '<span class="up">▲</span>' : '', bad = R.canUse(V().cls, it) ? '<span class="up" style="color:var(--bad)">✕</span>' : '';
     return '<div class="cell" style="border-color:' + R.RARITIES[it.rarity].color + '" ' + (attrs || '') + '><img src="' + itemIcon(it) + '" alt="">' + (bad || up) + '</div>';
   }
   // the hero's numbers if this item were worn instead of what is in its slot
   // where it would go: the first empty place it fits, else the first
-  const posOf = (it) => R.SLOTS.find((k) => S.equip[k] === it);
-  const defaultPos = (it) => { const ps = R.posFor(it); return it.slot === 'weapon' ? 'weapon' : ps.find((k) => !S.equip[k]) || ps[0]; };
+  const posOf = (it) => R.SLOTS.find((k) => V().equip[k] === it);
+  const defaultPos = (it) => { const ps = R.posFor(it); return it.slot === 'weapon' ? 'weapon' : ps.find((k) => !V().equip[k]) || ps[0]; };
   function withItem(it, pos) {
-    const eq = Object.assign({}, S.equip); eq[pos || defaultPos(it)] = it;
-    return R.heroStats({ cls: S.cls, race: S.race, sub: S.sub, level: S.level, scores: S.scores, equip: eq });
+    const eq = Object.assign({}, V().equip); eq[pos || defaultPos(it)] = it;
+    const v = V(); return R.heroStats({ cls: v.cls, race: v.race, sub: v.sub, level: S.level, scores: v.scores, equip: eq });
   }
   function compareKeys(a, b) {
     return [['AC', a.ac, b.ac], ['To hit', a.toHit, b.toHit], ['Dmg/turn', avgTurn(a), avgTurn(b)], ['Max HP', a.maxHp, b.maxHp]]
       .concat(a.cls === 'wizard' ? [['Spell DC', a.spellDC, b.spellDC]] : []);
   }
   function isUpgrade(it) {
-    if (posOf(it) || R.canUse(S.cls, it)) return false;
-    const now = stats, then = withItem(it);
+    if (posOf(it) || R.canUse(V().cls, it)) return false;
+    const now = V().stats, then = withItem(it);
     const c = compareKeys(now, then);
     return c.some(([, x, y]) => y > x) && c.every(([, x, y]) => y >= x);
   }
@@ -794,9 +829,9 @@
   // a body outline in the middle of the worn gear
   const DOLL_SVG = '<svg class="sil" viewBox="0 0 60 120" aria-hidden="true"><circle cx="30" cy="13" r="9"/><path d="M18 26h24l8 30-6 2-6-22v28l4 46h-9l-3-38-3 38h-9l4-46v-28l-6 22-6-2z"/></svg>';
   function gearPanel() {
-    let h = (inFight() ? '<p class="lock">⚔ In a fight: gear is locked until it ends.</p>' : '') + '<h3>Equipped</h3><div class="doll">' + DOLL_SVG + R.SLOTS.map((sl) => cellHtml(S.equip[sl], 'data-eq="' + sl + '"', sl)).join('') + '</div>';
-    if (stats.offIdle) h += '<p class="lock">Your off-hand weapon gives no attack: both weapons must be light.</p>';
-    const sorted = S.bag.map((it, i) => [it, i]).filter(([it]) => !R.canUse(S.cls, it)).sort((a, b) => b[0].rarity - a[0].rarity);
+    let h = memberBar() + (inFight() ? '<p class="lock">⚔ In a fight: gear is locked until it ends.</p>' : '') + '<h3>Equipped</h3><div class="doll">' + DOLL_SVG + R.SLOTS.map((sl) => cellHtml(V().equip[sl], 'data-eq="' + sl + '"', sl)).join('') + '</div>';
+    if (V().stats.offIdle) h += '<p class="lock">The off-hand weapon gives no attack: both weapons must be light.</p>';
+    const sorted = V().bag.map((it, i) => [it, i]).filter(([it]) => !R.canUse(V().cls, it)).sort((a, b) => b[0].rarity - a[0].rarity);
     h += '<h3>Gear you can wear (' + sorted.length + ')</h3>';
     h += '<div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">Nothing your class can use. Monsters drop gear now and then.</p>') + '</div>';
     h += '<p class="muted">▲ = better on every number shown, worse on none. Everything you carry, and gear your class can\'t use, is in the Bag tab.</p>';
@@ -804,63 +839,97 @@
   }
   // the Bag of Holding: all gear, food, potions and quest items (js/bag.js does space and food)
   function bagPanel() {
-    let h = Bg.headHtml();
-    const sorted = S.bag.map((it, i) => [it, i]).sort((a, b) => b[0].rarity - a[0].rarity);
-    h += '<div style="display:flex;justify-content:space-between;align-items:center"><h3>Gear (' + S.bag.length + ')</h3><button class="btn small" data-sellall>Sell all Common</button></div>';
+    if (!V().isHero) return memberBar() + compBagPanel();
+    let h = memberBar() + Bg.headHtml();
+    const sorted = V().bag.map((it, i) => [it, i]).sort((a, b) => b[0].rarity - a[0].rarity);
+    h += '<div style="display:flex;justify-content:space-between;align-items:center"><h3>Gear (' + V().bag.length + ')</h3><button class="btn small" data-sellall>Sell all Common</button></div>';
     h += '<div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">No gear.</p>') + '</div>';
     h += '<p class="muted">✕ = your class can\'t use it.</p>';
-    const pots = R.POTIONS.filter((p) => S.res.potions[p.key]).map((p) => '<div class="row"><span><img class="coin" src="' + SP.url('i_potion', 2) + '"> ' + p.name + ' ×' + S.res.potions[p.key] + '<br><span class="muted">' + R.diceText(p.dice, p.bonus) + ' HP, drunk in a fight when you need it</span></span></div>').join('');
+    const c = Pt.comp();
+    const pots = R.POTIONS.filter((p) => S.res.potions[p.key]).map((p) => '<div class="row"><span><img class="coin" src="' + SP.url('i_potion', 2) + '"> ' + p.name + ' ×' + S.res.potions[p.key] + '<br><span class="muted">' + R.diceText(p.dice, p.bonus) + ' HP, drunk in a fight when you need it</span></span>' + (c ? '<button class="btn small" data-givepot="' + p.key + '">Give ' + esc(c.name) + ' 1</button>' : '') + '</div>').join('');
     h += Bg.consumablesHtml(pots || '<p class="muted">No potions. The Shop sells them.</p>');
     const qi = S.quests.log.filter((q) => q.kind === 'collect' && q.accepted && !q.claimed).map((q) => [q.title.replace('Collect: ', ''), Math.min(q.have, q.need), q.need]);
     h += Bg.questItemsHtml(qi);
+    h += partsHtml();
     return h;
   }
+  // monster parts in the bag: sold at a guild hall
+  function partsHtml() {
+    const g = S.guild, keys = g ? Object.keys(g.parts).filter((k) => g.parts[k].n > 0) : [];
+    return keys.length ? '<h4>Monster parts</h4>' + keys.map((k) => '<div class="row"><span>🦴 ' + esc(k) + ' parts ×' + g.parts[k].n + '</span><span class="muted">sell at a guild hall</span></div>').join('') : '';
+  }
+  // the companion's own bag: their gear and potions; move things between you
+  function compBagPanel() {
+    const c = Pt.comp(), v = V();
+    let h = '<div class="qhead"><b>🎒 ' + esc(c.name) + '\'s bag</b><span class="muted">' + Pt.bagUsed(c) + ' / ' + Pt.BAG_SLOTS + ' slots</span></div>';
+    const sorted = c.bag.map((it, i) => [it, i]).sort((a, b) => b[0].rarity - a[0].rarity);
+    h += '<h3>Gear (' + c.bag.length + ')</h3><div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">No gear. Tap gear in your own bag to give it to them.</p>') + '</div>';
+    h += '<h4>Potions</h4>' + (R.POTIONS.filter((p) => c.res.potions[p.key]).map((p) => '<div class="row"><span>' + p.name + ' ×' + c.res.potions[p.key] + '<br><span class="muted">they drink one when hurt in a fight</span></span><button class="btn small" data-takepot="' + p.key + '">Take 1</button></div>').join('') || '<p class="muted">None. Give them some from your bag.</p>');
+    void v;
+    return h;
+  }
+  // "Give to …": move a bag item between you and your companion
+  function giveBtn(it, idx) {
+    const c = Pt.comp(); if (!c || inFight()) return [];
+    const toHero = !V().isHero;
+    return [{ text: toHero ? 'Take it' : 'Give to ' + c.name, disabled: toHero ? Bg.full() : Pt.bagUsed(c) >= Pt.BAG_SLOTS, fn: () => {
+      const from = toHero ? c.bag : S.bag, to = toHero ? S.bag : c.bag;
+      if (toHero && it.claimed) Pt.strike('you took gear they claimed');
+      from.splice(idx, 1); delete it.claimed; to.push(it); sfx('equip'); dirty = true; save();
+    } }];
+  }
+  // which party member the Hero tab shows: you or your companion
+  function memberBar() {
+    const c = Pt.comp(); if (!c) { viewId = 'hero'; return ''; }
+    return '<div class="subtabs members"><button data-view="hero"' + (viewId === 'hero' ? ' class="on"' : '') + '>🛡 ' + esc(S.name) + '</button><button data-view="comp"' + (viewId === 'comp' ? ' class="on"' : '') + '>⚔ ' + esc(c.name) + '</button></div>';
+  }
   function itemModal(it, from, idx) {
-    const eq = S.equip[from === 'bag' ? defaultPos(it) : posOf(it)];
+    const eq = V().equip[from === 'bag' ? defaultPos(it) : posOf(it)];
     let h = '<h3 style="color:' + R.RARITIES[it.rarity].color + '">' + esc(it.name) + '</h3><p class="muted">' + R.RARITIES[it.rarity].name + ' ' + R.SLOT_NAMES[it.slot] + ' · sells for ' + it.value + 'g</p><p>' + propsText(it) + '</p>';
     if (from === 'bag') {
-      const why = R.canUse(S.cls, it);
+      const why = R.canUse(V().cls, it);
       if (why) h += '<p style="color:var(--bad)">' + esc(why) + '.</p>';
       else {
         const then = withItem(it);
-        h += '<h3>If you equip it</h3>' + compareKeys(stats, then).map(([n, a, b]) => {
+        h += '<h3>If ' + (V().isHero ? 'you equip' : esc(V().name) + ' equips') + ' it</h3>' + compareKeys(V().stats, then).map(([n, a, b]) => {
           const d = Math.round((b - a) * 10) / 10;
           return '<div class="row"><span class="muted">' + n + '</span><span>' + a + ' → <b style="color:' + (d > 0 ? 'var(--good)' : d < 0 ? 'var(--bad)' : 'var(--text)') + '">' + b + '</b></span></div>';
         }).join('');
         if (it.slot === 'weapon') {
-          if (!R.weaponProficient(S.cls, it.base) && S.cls !== 'wizard') h += '<p style="color:var(--bad)">Not proficient: no proficiency bonus to hit.</p>';
-          if (R.WEAPONS[it.base] && R.wHas(R.WEAPONS[it.base], '2') && S.equip.offhand) h += '<p class="muted">Two-handed: your ' + (S.equip.offhand.slot === 'weapon' ? 'off-hand weapon' : 'shield') + ' won\'t count while you use it.</p>';
+          if (!R.weaponProficient(V().cls, it.base) && V().cls !== 'wizard') h += '<p style="color:var(--bad)">Not proficient: no proficiency bonus to hit.</p>';
+          if (R.WEAPONS[it.base] && R.wHas(R.WEAPONS[it.base], '2') && V().equip.offhand) h += '<p class="muted">Two-handed: your ' + (V().equip.offhand.slot === 'weapon' ? 'off-hand weapon' : 'shield') + ' won\'t count while you use it.</p>';
           if (R.posFor(it).length > 1) h += '<p class="muted">Light: it can go in your off-hand for an extra attack each turn (5e two-weapon fighting: a bonus action, no ability modifier to its damage). The numbers above are for your main hand.</p>';
         }
-        if (it.slot === 'offhand' && S.equip.weapon && R.WEAPONS[S.equip.weapon.base] && R.wHas(R.WEAPONS[S.equip.weapon.base], '2')) h += '<p class="muted">Your weapon is two-handed: the shield won\'t count until you switch.</p>';
+        if (it.slot === 'offhand' && V().equip.weapon && R.WEAPONS[V().equip.weapon.base] && R.wHas(R.WEAPONS[V().equip.weapon.base], '2')) h += '<p class="muted">Your weapon is two-handed: the shield won\'t count until you switch.</p>';
       }
       if (eq) h += '<p class="muted">Now wearing: ' + rarSpan(eq) + '<br>' + propsText(eq) + '</p>';
       const ps = R.posFor(it), btns = [
-        { text: 'Sell +' + it.value + 'g', fn: () => { S.bag.splice(idx, 1); S.gold += it.value; dirty = true; } },
+        { text: 'Sell +' + it.value + 'g', fn: () => { if (!V().isHero && it.claimed) Pt.strike('you sold gear they claimed'); V().bag.splice(idx, 1); S.gold += it.value; dirty = true; } },
+        ...giveBtn(it, idx),
         { text: 'Close' },
       ];
       if (ps.length === 1) btns.push({ text: inFight() ? 'Locked (fight)' : 'Equip', primary: true, disabled: !!why || inFight(), fn: () => equip(idx) });
       else for (const pos of ps) {
-        const offWhy = pos === 'offhand' ? R.offhandWhy(S.equip.weapon, it) : '';
-        const label = it.slot === 'weapon' ? R.POS_NAMES[pos] : R.POS_NAMES[pos] + ' ' + pos.slice(-1) + (S.equip[pos] ? '' : ' (empty)');
+        const offWhy = pos === 'offhand' ? R.offhandWhy(V().equip.weapon, it) : '';
+        const label = it.slot === 'weapon' ? R.POS_NAMES[pos] : R.POS_NAMES[pos] + ' ' + pos.slice(-1) + (V().equip[pos] ? '' : ' (empty)');
         btns.push({ text: inFight() ? 'Locked (fight)' : 'Equip: ' + label, primary: pos === defaultPos(it), disabled: !!why || !!offWhy || inFight(), fn: () => equip(idx, pos) });
       }
-      if (ps.indexOf('offhand') >= 0) { const ow = R.offhandWhy(S.equip.weapon, it); if (ow) h += '<p class="muted">Off-hand: ' + esc(ow) + '.</p>'; }
+      if (ps.indexOf('offhand') >= 0) { const ow = R.offhandWhy(V().equip.weapon, it); if (ow) h += '<p class="muted">Off-hand: ' + esc(ow) + '.</p>'; }
       modal(h, btns);
     } else {
-      modal(h, [{ text: 'Unequip', disabled: Bg.full() || inFight(), fn: () => { S.bag.push(it); delete S.equip[posOf(it)]; recalc(); dirty = true; } }, { text: 'Close', primary: true }]);
+      modal(h, [{ text: 'Unequip', disabled: V().full() || inFight(), fn: () => { V().bag.push(it); delete V().equip[posOf(it)]; V().recalc(); dirty = true; } }, { text: 'Close', primary: true }]);
     }
   }
   function equip(idx, pos) {
-    const it = S.bag[idx]; if (!it || R.canUse(S.cls, it) || inFight()) return;
+    const it = V().bag[idx]; if (!it || R.canUse(V().cls, it) || inFight()) return;
     pos = pos || defaultPos(it);
-    if (pos === 'offhand' && it.slot === 'weapon' && R.offhandWhy(S.equip.weapon, it)) return;
-    const old = S.equip[pos];
-    S.bag.splice(idx, 1);
-    if (old) S.bag.push(old);
-    S.equip[pos] = it; sfx('equip');
-    const hpWas = stats.maxHp; recalc();
-    if (stats.maxHp > hpWas) S.res.hp += stats.maxHp - hpWas;
+    if (pos === 'offhand' && it.slot === 'weapon' && R.offhandWhy(V().equip.weapon, it)) return;
+    const old = V().equip[pos];
+    V().bag.splice(idx, 1);
+    if (old) V().bag.push(old);
+    V().equip[pos] = it; sfx('equip');
+    const v = V(), hpWas = v.stats.maxHp; v.recalc();
+    const hpNow = V().stats.maxHp; if (hpNow > hpWas) v.res.hp += hpNow - hpWas;
     dirty = true; save();
   }
 
@@ -920,8 +989,16 @@
       for (const a in asiPick) S.scores[a] = Math.min(R.ABILITY_CAP, S.scores[a] + asiPick[a]);
       asiPick = {}; S.pendingAsi--; const hpWas = stats.maxHp; recalc(); if (stats.maxHp > hpWas) S.res.hp += stats.maxHp - hpWas; dirty = true; save();
     };
-    p.querySelectorAll('[data-eq]').forEach((c) => c.onclick = () => { const it = S.equip[c.dataset.eq]; if (it) itemModal(it, 'eq'); });
-    p.querySelectorAll('[data-bag]').forEach((c) => c.onclick = () => { const i = +c.dataset.bag; itemModal(S.bag[i], 'bag', i); });
+    p.querySelectorAll('[data-eq]').forEach((c) => c.onclick = () => { const it = V().equip[c.dataset.eq]; if (it) itemModal(it, 'eq'); });
+    p.querySelectorAll('[data-bag]').forEach((c) => c.onclick = () => { const i = +c.dataset.bag; itemModal(V().bag[i], 'bag', i); });
+    p.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => { viewId = b.dataset.view; renderPanel(); });
+    p.querySelectorAll('[data-givepot],[data-takepot]').forEach((b) => b.onclick = () => {
+      const c = Pt.comp(); if (!c) return;
+      const k = b.dataset.givepot || b.dataset.takepot, give = !!b.dataset.givepot, from = give ? S.res.potions : c.res.potions, to = give ? c.res.potions : S.res.potions;
+      if (!(from[k] > 0)) return;
+      if (give ? Pt.bagUsed(c) >= Pt.BAG_SLOTS && !(to[k] % 20) : Bg.full() && !(to[k] % 20)) { toast('No room'); return; }
+      from[k]--; to[k] = (to[k] || 0) + 1; sfx('equip'); dirty = true; save();
+    });
     const sa = p.querySelector('[data-sellall]'); if (sa) sa.onclick = () => {
       let g = 0; S.bag = S.bag.filter((it) => { if (it.rarity === 0) { g += it.value; return false; } return true; });
       if (g) toast('Sold commons for ' + g + 'g'); S.gold += g; dirty = true;
@@ -978,12 +1055,12 @@
       const r = Wd.rollStep(sim);
       if (!r || !r.arrived) { const ex = S.exhaust; Bg.roadStep(true); if (S.exhaust !== ex) { recalc(); out.exhaust = S.exhaust; } }
       if (r && r.fight) {
-        const m = r.fight, f = C.runFight(stats, res, m, S.settings);
+        const m = r.fight, f = C.runFight(stats, res, m, S.settings, Pt.allies());
         noteBeast(m, f.won);
         t += f.round * ROUND_SECONDS + 1.2;
         if (f.won) {
           out.kills++; S.stats.kills++;
-          Wd.onKill(m, true);
+          Wd.onKill(m, true); Pt.onWin(m);
           const xp = Math.round(m.xp * (1 + (stats.xp || 0) / 100));
           out.xp += xp; gainGold(m.gold); gainXpQuiet(xp);
           if (Math.random() < R.DROP_CHANCE) {
@@ -991,7 +1068,8 @@
             if (addItem(it, true) === 'kept') out.items.push(it); else { out.sold++; out.soldGold += it.value; }
           }
         }
-        if (!f.won || f.heroDown) { out.downs++; S.stats.downs++; res.hp = Math.max(1, res.hp); startRest('long', at(), true); continue; }
+        const fell = Pt.afterFight(true);
+        if (!f.won || f.heroDown || res.hp <= 0 || fell) { if (!f.won) { out.downs++; S.stats.downs++; } res.hp = Math.max(1, res.hp); startRest('long', at(), true); continue; }
       } else if (r && r.hold) { out.held = r.hold.name; break; }
       else if (r && r.arrived) { out.arrived = ZONES[S.travel.at].name; break; }
       if (below() && !S.rest) startRest(C.hitDice(res, stats) > 0 ? 'short' : 'long', at(), true);
@@ -1002,7 +1080,7 @@
     showOffline(out);
   }
   function gainXpQuiet(n) {
-    S.xp += Math.round(n * boost('xp') * Bg.xpMult());
+    S.xp += Math.round(n * boost('xp') * Bg.xpMult() * Pt.xpMult());
     if (S.level >= R.MAX_LEVEL) return;
     const L = R.levelForXp(S.xp);
     if (L > S.level) { for (const a of R.ASI_LEVELS) if (a > S.level && a <= L) S.pendingAsi++; S.level = L; recalc(); }
@@ -1038,7 +1116,7 @@
       if (best.length) h += '<div class="row"><span class="muted">Best finds</span><span>' + best.slice(0, 6).map(rarSpan).join(', ') + '</span></div>';
     }
     if (o.sold) h += '<div class="row"><span>Sold (auto-sell or full bag)</span><span>' + o.sold + ' for ' + fmt(o.soldGold) + 'g</span></div>';
-    if (o.potions) h += '<div class="row"><span>Potions drunk</span><span>' + o.potions + '</span></div>';
+    if (o.potions) h += '<div class="row"><span>' + (o.potions > 0 ? 'Potions used' : 'Potions gained') + '</span><span>' + Math.abs(o.potions) + '</span></div>';   // net: found on the road minus drunk
     if (o.downs) h += '<div class="row"><span>Times dropped to 0 HP</span><span>' + o.downs + '</span></div>';
     const buttons = [{ text: 'Collect', primary: true }];
     if (adAvailable() && (o.xp || o.gold)) buttons.unshift({ text: '▶ Watch an ad: double XP & gold', fn: () => showAd('offline', (ok) => {
@@ -1135,18 +1213,19 @@
     recalc: () => { recalc(); B.heroHpShown = Math.min(B.heroHpShown, S.res.hp); dirty = true; },
     maxHp: () => C.maxHp(stats, S.res),
     inFight: () => inFight(),
+    partsStacks: () => (typeof Pt !== 'undefined' && S.guild ? Pt.partsStacks() : 0),
   });
   const Wd = window.EFWorld({
     R, C, FX, ZONES, VERSIONS, BOOK_NAMES, esc, fmt, rarSpan, toast, modal, addItem, dropItem, gainGold, gainXp, gotoTab, save,
-    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, adSkipRest, noteBeast, adAvailable, BAG_MAX, sfx, bagFull: () => Bg.full(), bagTokenUp: () => Bg.tokenUpgrade(), addFood: (k, n) => Bg.addFood(k, n), foodName: (k) => Bg.FOODS[k].name,
+    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, adSkipRest, noteBeast, adAvailable, BAG_MAX, sfx, partyStep: (z, sim) => Pt.roadStep(z, sim), openHall: () => { hallOpen = true; tavernOpen = false; lastPanel = ''; dirty = true; }, bagFull: () => Bg.full(), bagTokenUp: () => Bg.tokenUpgrade(), addFood: (k, n) => Bg.addFood(k, n), foodName: (k) => Bg.FOODS[k].name,
     dirty: () => { dirty = true; },
     openTavern: () => { tavernOpen = true; lastPanel = ''; dirty = true; },
     tavernName: (z) => Tv.name(z),
     innMinutes: () => Math.round(LONG_REST_MS * Tv.innMult() / 60000),
-    onQuestClaimed: (q) => Tv.onQuestClaimed(q),
+    onQuestClaimed: (q) => { Tv.onQuestClaimed(q); Pt.onQuestClaimed(q); },
     setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
     onRoad: () => { resume(); dirty = true; },
-    onTown: (z, isNew, sim) => { restockShop(true); if (!sim) { sfx('town'); toast((isNew ? '🏘 New town: ' : '🏘 ') + ZONES[z].name); enterTown(); } },
+    onTown: (z, isNew, sim) => { restockShop(true); Pt.onTown(z); if (!sim) { sfx('town'); toast((isNew ? '🏘 New town: ' : '🏘 ') + ZONES[z].name); enterTown(); } },
   });
 
   // the tavern in town (js/tavern.js)
@@ -1157,8 +1236,41 @@
     setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
     bagFull: () => Bg.full(),
     bag: () => Bg,
+    askJoin: (p, rel) => Pt.tavernAsk(p, rel, S.travel.at),
     closeTavern: () => { tavernOpen = false; lastPanel = ''; dirty = true; },
   }, Wd);
+
+  // the party and the guild (js/party.js)
+  const Pt = window.EFParty({
+    R, C, ZONES, esc, fmt, toast, modal, sfx, save, gainGold, makeMonster,
+    S: () => S,
+    dirty: () => { dirty = true; },
+    bagFull: () => Bg.full(),
+    partyChanged: () => { FX.setAllies(Pt.sceneList()); if (!Pt.comp()) viewId = 'hero'; dirty = true; },
+    tavernRel: (id, n) => Tv.adjust(id, n),
+    manage: (who) => { viewId = who; tab = 'hero'; heroSub = 'gear'; gotoTab('hero'); dirty = true; },
+    closeHall: () => { hallOpen = false; lastPanel = ''; dirty = true; },
+  }, Wd);
+  // the party member the Hero tab is showing
+  const HERO_VIEW = { isHero: true, get name() { return S.name; }, get equip() { return S.equip; }, get bag() { return S.bag; }, get cls() { return S.cls; }, get race() { return S.race; }, get sub() { return S.sub; }, get scores() { return S.scores; }, get stats() { return stats; }, get res() { return S.res; }, full: () => Bg.full(), recalc: () => recalc() };
+  function V() {
+    const c = viewId === 'comp' && Pt.comp();
+    if (!c) return HERO_VIEW;
+    return { isHero: false, name: c.name, equip: c.equip, bag: c.bag, cls: c.cls, race: c.race, sub: c.sub, scores: c.scores, stats: Pt.statsOf(c), res: c.res,
+      full: () => Pt.bagUsed(c) >= Pt.BAG_SLOTS, recalc: () => { FX.setAllies(Pt.sceneList()); const mx = Pt.statsOf(c).maxHp; if (c.res.hp > mx) c.res.hp = mx; } };
+  }
+  // the companion's sheet
+  function compHeroPanel() {
+    const c = Pt.comp(), st = Pt.statsOf(c), mx = C.maxHp(st, c.res);
+    let h = '<h3>' + esc(Pt.label(c)) + '</h3><div class="row"><span class="muted">Level</span><span>' + S.level + ' (levels with you)</span></div>';
+    h += '<div class="row"><span class="muted">Hit points</span><span>' + c.res.hp + ' / ' + mx + '</span></div><div class="row"><span class="muted">Armor class</span><span>' + st.ac + '</span></div>';
+    h += '<div class="row"><span class="muted">Attack</span><span>' + esc(st.weapon.name) + ' +' + st.toHit + ', ' + R.diceText(st.dice, st.dmgBonus) + (st.attacks > 1 ? ' ×' + st.attacks : '') + '</span></div>';
+    if (st.offhand) h += '<div class="row"><span class="muted">Off-hand</span><span>' + esc(st.offhand.name) + ' +' + st.offhand.toHit + '</span></div>';
+    h += '<div class="row"><span class="muted">Abilities</span><span>' + R.ABILITIES.map((a) => a.toUpperCase() + ' ' + st.scores[a]).join(' · ') + '</span></div>';
+    h += '<div class="row"><span class="muted">Terms</span><span style="text-align:right">' + esc(Pt.termsText(c)) + '</span></div>';
+    h += '<p class="muted">They fight with their own idle actions and drink their own potions. Change their gear in Gear and their bag in Bag.</p>';
+    return h;
+  }
 
   // ---------- sound ----------
   function applySound() { A.setMusic(S.settings.music !== false); A.setSfx(S.settings.sfx !== false); }
@@ -1176,7 +1288,7 @@
     const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
     if (S) {
       if (B.mode === 'idle') tickIdle(dt);
-      dailyT += dt; if (dailyT > 5) { dailyT = 0; if (Wd.daily()) { toast('📜 New quests on the board'); dirty = true; } if (Bg.buffKey() !== buffWas) { buffWas = Bg.buffKey(); recalc(); dirty = true; } }
+      dailyT += dt; if (dailyT > 5) { dailyT = 0; if (Wd.daily()) { toast('📜 New quests on the board'); dirty = true; } if (Bg.buffKey() !== buffWas) { buffWas = Bg.buffKey(); recalc(); dirty = true; } if (Pt.daily()) dirty = true; }
       A.music(musicNow());
       draw(dt);
       hud();
@@ -1185,7 +1297,7 @@
     requestAnimationFrame(frame);
   }
   function startGame() {
-    Wd.ensure(); Bg.ensure(); applySound();
+    Wd.ensure(); Bg.ensure(); Pt.ensure(); applySound();
     recalc();
     if (!S.res.slots) C.longRest(S.res, stats);
     B.heroHpShown = S.res.hp;
@@ -1216,5 +1328,5 @@
 
   // for testing in the browser console
   // debug (browser console): EF.forceNext = 'behir' makes the next fight that monster
-  window.EF = { forceNext: null, get S() { return S; }, get stats() { return stats; }, offline: (s) => offlineProgress(s), save, B, BF, forceStep: null, askHold };
+  window.EF = { forceNext: null, get S() { return S; }, get stats() { return stats; }, offline: (s) => offlineProgress(s), save, B, BF, forceStep: null, askHold, Pt };
 })();

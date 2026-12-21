@@ -54,8 +54,35 @@
       heroFirst: heroInit >= monInit, heroInit, monInit,
       raging: false, reckless: false, dodging: false, shieldUp: false,
       over: false, won: false, events: [],
+      // the party: a companion (and escorts, who don't fight) beside the hero. Each has its own s, res and turn state
+      allies: (opts.allies || []).map((a) => ({ key: a.key, name: a.name, s: a.s, res: a.res, noAct: !!a.noAct, weight: a.weight || 1, st: {} })),
     };
   };
+  // the per-fighter turn state that lives on the fight object
+  const ACTOR_STATE = ['raging', 'reckless', 'dodging', 'shieldUp', 'held', 'stunned', 'stunWhy', 'frightened', 'inspired'];
+  const up = (a) => a.res.hp > 0;
+  // run fn as if this ally were the hero: the same rules, its own numbers; its events are tagged with its key
+  function asAlly(f, a, fn) {
+    const keep = { s: f.s, res: f.res, heroDown: f.heroDown }, st = {};
+    for (const k of ACTOR_STATE) { st[k] = f[k]; f[k] = a.st[k]; }
+    f.s = a.s; f.res = a.res;
+    const from = f.events.length;
+    try { fn(); } finally {
+      for (let i = from; i < f.events.length; i++) {
+        const e = f.events[i]; e.actor = a.key; e.actorName = a.name;
+        if (e.t === 'down') { e.t = 'allyDown'; e.text = a.name + (a.noAct ? ' is badly hurt and can\'t go on' : ' drops to 0 hit points'); }
+      }
+      for (const k of ACTOR_STATE) { a.st[k] = f[k]; f[k] = st[k]; }
+      f.s = keep.s; f.res = keep.res; f.heroDown = keep.heroDown;
+    }
+  }
+  // with a party the fight goes on while the hero or a fighting companion is still up
+  function partyUp(f) { return f.res.hp > 0 || f.allies.some((a) => !a.noAct && up(a)); }
+  function settle(f) {
+    if (f.m.dead) { f.over = true; f.won = true; }
+    else if (f.over && !f.won && f.allies.length && partyUp(f)) f.over = false;
+    if (f.res.hp <= 0) f.heroDown = true;
+  }
 
   const ev = (f, e) => { f.events.push(e); return e; };
 
@@ -145,7 +172,7 @@
   // ---------- the hero's turn ----------
   // choice: {action: 'attack'|'surgeAttack'|'magicMissile'|'scorchingRay'|'fireball'|'cantrip'|'breath'|'potion'|'dodge',
   //          bonus: 'secondWind'|'rage'|null, potion, reckless}
-  C.heroTurn = (f, choice) => {
+  function oneTurn(f, choice) {
     const { s, res, m } = f;
     f.dodging = false; f.shieldUp = false;
     if (f.held && !f.held.onMonsterTurn) {
@@ -239,6 +266,18 @@
       }
     }
     if (m.dead) killed(f);
+  }
+  // the hero's turn (choice as above), then each companion's own idle turn
+  C.heroTurn = (f, choice, allySettings) => {
+    if (f.res.hp > 0) oneTurn(f, choice);
+    else if (f.allies.length) ev(f, { t: 'note', who: 'hero', text: 'You are down; your party fights on' });
+    settle(f);
+    for (const a of f.allies) {
+      if (f.over || f.m.dead) break;
+      if (a.noAct || !up(a)) continue;
+      asAlly(f, a, () => { oneTurn(f, C.idleChoice(f, allySettings || { autoPotion: true })); });
+      settle(f);
+    }
   };
 
   function doAttacks(f) {
@@ -295,7 +334,20 @@
 
   // ---------- the monster's turn ----------
   // opts.autoShield: a wizard casts Shield (1st-level slot) when +5 AC turns a hit into a miss
+  // the monster picks who to attack: the hero, a companion, or an escort (escorts less often)
   C.monsterTurn = (f, opts) => {
+    const pool = [{ key: 'hero', w: f.res.hp > 0 ? 3 : 0 }].concat(f.allies.map((a) => ({ key: a.key, a, w: up(a) ? (a.noAct ? 1 : 2) * a.weight : 0 })));
+    let r = R.rng() * pool.reduce((t, p) => t + p.w, 0), pickd = pool[0];
+    for (const p of pool) { if (p.w <= 0) continue; pickd = p; if ((r -= p.w) < 0) break; }
+    if (!pickd.a) { monTurn(f, opts); settle(f); return; }
+    const a = pickd.a, round = f.round;
+    asAlly(f, a, () => {
+      monTurn(f, Object.assign({}, opts, { autoShield: true }));
+    });
+    f.round = round + 1;
+    settle(f);
+  };
+  function monTurn(f, opts) {
     opts = opts || {};
     const { s, res, m } = f;
     // a used special recharges on a d6
@@ -430,7 +482,7 @@
     if (m.dead) killed(f);
     else if (res.hp <= 0) { f.over = true; f.won = false; ev(f, { t: 'down' }); }
     f.round++;
-  };
+  }
   // Hellish Rebuke: a tiefling's reaction to being hurt, once per long rest
   function afterHeroHurt(f, n) {
     const { s, res, m } = f;
@@ -475,8 +527,8 @@
     return best;
   }
 
-  C.runFight = (s, res, monster, settings) => {
-    const f = C.newFight(s, res, monster);
+  C.runFight = (s, res, monster, settings, allies) => {
+    const f = C.newFight(s, res, monster, { allies });
     if (!f.heroFirst) { C.monsterTurn(f); f.events.length = 0; }
     let guard = 0;
     while (!f.over && guard++ < 200) {

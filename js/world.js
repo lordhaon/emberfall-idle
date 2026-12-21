@@ -10,7 +10,7 @@
   const STAGES_PER_ZONE = 5;
   const TOWN_LEVEL = [1, 5, 9, 13];           // hero level that opens each area (the user's pick)
   // what one step rolls (the user approved these odds); 'quest' only counts with a quest that can happen here, else quiet
-  const ODDS = [['quiet', 32], ['event', 8], ['monster', 35], ['item', 6], ['chest', 5], ['npc', 5], ['quest', 6], ['rare', 2.5], ['boss', 0.5]];
+  const ODDS = [['quiet', 32], ['event', 8], ['monster', 35], ['item', 6], ['chest', 5], ['npc', 5], ['quest', 6], ['party', 2], ['rare', 2.5], ['boss', 0.5]];   // party: companions, rescues, escorts
   const MIMIC_CHANCE = 0.12;                  // a chest that is a mimic (tuning value)
   const RARE_KINDS = ['wyvern', 'behir'];     // rares from Cinderwood on; in Ashen Meadows a rare is a tougher local monster
   const RARE_CR_UP = 2, RARE_REWARD = 2;
@@ -117,6 +117,10 @@
       const band = [[25, 80], [50, 100], [100, 150], [150, 200]][Math.abs(a - b)];
       return rint(band[0], band[1]);
     }
+    // a town you have been to: you know the route, so the road takes half the steps (never under 25)
+    const KNOWN_MIN = 25;
+    const knows = (z) => T().towns.indexOf(z) >= 0;
+    const known = (len) => Math.min(len, Math.max(KNOWN_MIN, Math.round(len / 2)));
     function setOut(to, len, line, wander) {
       const t = T();
       t.from = t.at; t.to = to; t.at = null; t.step = 0; t.len = len; t.offer = null; t.wander = !!wander;
@@ -125,7 +129,8 @@
     }
     function travelTo(z) {
       const t = T(); if (t.at == null || !allowed(z) || api.restInfo()) return;
-      setOut(z, roadLength(t.at, z), 'You set out from ' + ZONES[t.at].name + ' for ' + ZONES[z].name + '.');
+      const k = knows(z), len = k ? known(roadLength(t.at, z)) : roadLength(t.at, z);
+      setOut(z, len, 'You set out from ' + ZONES[t.at].name + ' for ' + ZONES[z].name + (k ? ', by a route you know (' + len + ' steps).' : '.'));
     }
     // no destination in mind: a Survival (WIS) check decides whether you find somewhere new
     const WANDER_DC = 12;
@@ -136,9 +141,10 @@
       const roll = 'Survival (WIS): d20 ' + r.natural + (bonus >= 0 ? ' +' : ' ') + bonus + ' = ' + total + ' vs DC ' + WANDER_DC + '.';
       let to, line;
       if (total >= WANDER_DC && fresh.length) { to = pick(fresh); line = roll + ' You find a trail no map shows. It leads somewhere new.'; }
-      else if (total >= WANDER_DC) { to = pick(t.towns); line = roll + ' You know where your feet are taking you: ' + ZONES[to].name + '.'; }
+      else if (total >= WANDER_DC) { to = pick(t.towns); line = roll + ' You know where your feet are taking you: ' + ZONES[to].name + ', by a route you know.'; }
       else { to = pick(t.towns); line = roll + ' You lose your bearings and wander.'; }
-      setOut(to, rint(25, 200), line, true);
+      const len = rint(25, 200);
+      setOut(to, total >= WANDER_DC && knows(to) ? known(len) : len, line, true);   // lost: the full way round
     }
 
     // ---------- one step ----------
@@ -159,6 +165,7 @@
       if (kind === 'quest') { const q = questHere(z); if (q) return questStep(q, z, sim); kind = 'quiet'; }
       if (kind === 'quiet') { if (!sim) say(pick(QUIET[z])); return null; }
       if (kind === 'monster') { const m = api.makeMonster(randomType(z), z, zoneStage(z)); if (!sim) say(fill(pick(FIGHT_LINES), m.name), 'm'); return { fight: m }; }
+      if (kind === 'party') return api.partyStep(z, sim);
       if (kind === 'event') return event(z, sim);
       if (kind === 'item') return findItem(z, sim);
       if (kind === 'chest') return chest(z, sim);
@@ -324,7 +331,7 @@
       const q = S().quests, d = today();
       if (q.day === d) return false;
       q.day = d;
-      q.log = q.log.filter((x) => x.personal || (x.done && !x.claimed));   // personal (tavern) quests stay until done
+      q.log = q.log.filter((x) => x.personal || x.guild || (x.done && !x.claimed));   // personal (tavern) quests stay until done
       q.board = makeBoard(d);
       return true;
     }
@@ -458,7 +465,7 @@
         '<div class="qd">' + esc(q.text) + '</div>' + (!board ? '<div class="bar qbar"><i style="width:' + Math.min(100, q.have / q.need * 100) + '%"></i></div>' : '') +
         '<div class="qr"><span class="muted">Reward: ' + rw.join(' · ') + '</span>' + act + '</div></div>';
     }
-    const roadRange = (a, b) => ['25–80', '50–100', '100–150', '150–200'][Math.abs(a - b)];
+    const roadRange = (a, b) => (knows(b) ? ['25–40', '25–50', '50–75', '75–100'] : ['25–80', '50–100', '100–150', '150–200'])[Math.abs(a - b)] + ' steps' + (knows(b) ? ' · known route' : '');
     function panelMap() {
       const s = S(), t = T(), rest = api.restInfo();
       let h = '';
@@ -480,6 +487,7 @@
       if (t.help) h += '<div class="quest"><b>Farmer\'s request:</b> kill the next ' + t.help.need + ' monsters (' + t.help.have + '/' + t.help.need + ')</div>';
       const btns = [];
       if (t.at != null) {
+        btns.push('<button class="btn primary" data-hall>🏛 Guild Hall<small>contracts, hirelings, monster parts</small></button>');
         btns.push('<button class="btn primary" data-tavern>🍺 ' + esc(api.tavernName(t.at)) + '<small>the tavern: people, drinks, dice</small></button>');
         if (!rest) btns.push('<button class="btn" data-camp>Rest at the inn<small>long rest, ' + api.innMinutes() + ' min</small></button>');
         btns.push('<button class="btn" data-shop>Shop<small>potions and gear</small></button>');
@@ -488,7 +496,7 @@
       h += '<div class="mapbtns">' + btns.join('') + '</div>';
       if (t.at != null) {
         h += '<h4>Roads from here</h4><div class="mapbtns">';
-        for (const z of t.towns) if (z !== t.at) h += '<button class="btn" data-go="' + z + '"' + (rest ? ' disabled' : '') + '>' + esc(ZONES[z].name) + '<small>' + roadRange(t.at, z) + ' steps</small></button>';
+        for (const z of t.towns) if (z !== t.at) h += '<button class="btn" data-go="' + z + '"' + (rest ? ' disabled' : '') + '>' + esc(ZONES[z].name) + '<small>' + roadRange(t.at, z) + '</small></button>';
         const fresh = [0, 1, 2, 3].some((z) => allowed(z) && t.towns.indexOf(z) < 0);
         h += '<button class="btn' + (fresh ? ' primary' : '') + '" data-wander' + (rest ? ' disabled' : '') + '>Wander<small>Survival DC ' + WANDER_DC + (fresh ? ', may find a new town' : ', 25–200 steps') + '</small></button></div>';
         const locked = [0, 1, 2, 3].filter((z) => !allowed(z));
@@ -536,6 +544,7 @@
       const c = p.querySelector('[data-camp]'); if (c) c.onclick = () => api.camp();
       const bc = p.querySelector('[data-breakcamp]'); if (bc) bc.onclick = () => api.breakCamp();
       const tv = p.querySelector('[data-tavern]'); if (tv) tv.onclick = () => api.openTavern();
+      const gh = p.querySelector('[data-hall]'); if (gh) gh.onclick = () => api.openHall();
       const sh = p.querySelector('[data-shop]'); if (sh) sh.onclick = () => api.gotoTab('shop');
       const ho = p.querySelector('[data-hold]'); if (ho) ho.onclick = () => api.askHold();
       const bo = p.querySelector('[data-buyoffer]'); if (bo) bo.onclick = buyOffer;
@@ -556,6 +565,6 @@
     }
     function bindQuests(p) { p.querySelectorAll('[data-claim]').forEach((b) => b.onclick = () => claim(b.dataset.claim)); }
 
-    return { ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, panelQuests, bindQuests, allowed, makeQuest, TOWN_LEVEL };
+    return { ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, panelQuests, bindQuests, allowed, makeQuest, randomType, zoneStage, TOWN_LEVEL };
   };
 })(window);

@@ -116,6 +116,7 @@
         // a small daily kindness from those who trust you
         if (tr >= TRUSTED && !used(p.id, 'perk')) { use(p.id, 'perk'); extra = ' ' + perkGift(p); }
         result(p, p.name + ': ' + line + ' (' + c.text + ' vs DC ' + d + ', they warm to you.)' + extra, true);
+        api.askJoin(p, rel(p.id));
       } else {
         const bad = c.nat === 1 ? -3 : c.total <= d - 5 ? -2 : 0;
         if (bad) addRel(p, bad);
@@ -325,6 +326,8 @@
       panel.querySelectorAll('[data-meal]').forEach((b) => b.onclick = () => { if (api.bag().buyFood(b.dataset.meal, 1)) { api.toast('Bought ' + api.bag().FOODS[b.dataset.meal].name); api.dirty(); } });
       panel.querySelectorAll('[data-tbuyitem]').forEach((b) => b.onclick = () => buy(p, +b.dataset.tbuyitem));
     }
-    return { html, bind, innMult, onQuestClaimed, name: (z) => TAVERNS[z].name };
+    // a change from outside the tavern (a companion who left you)
+    function adjust(id, n) { const t = data(); t.rel[id] = Math.max(-20, Math.min(100, (t.rel[id] || 0) + n)); }
+    return { html, bind, innMult, onQuestClaimed, adjust, name: (z) => TAVERNS[z].name };
   };
 })(window);

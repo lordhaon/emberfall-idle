@@ -38,7 +38,7 @@
       const s = S(), u = s.bagUp || {};
       return BASE + 5 * MILESTONES.filter((l) => s.level >= l).length + 5 * (u.gold || 0) + TOKEN_SLOTS * (u.tokens || 0) + (u.holding ? HOLDING_SLOTS : 0);
     }
-    const used = () => S().bag.length + stacks(S().res.potions) + stacks(S().food);
+    const used = () => S().bag.length + stacks(S().res.potions) + stacks(S().food) + (api.partsStacks ? api.partsStacks() : 0);
     const full = () => used() >= max();
     const nextGold = () => GOLD_UP[(S().bagUp || {}).gold || 0];
     function buyUpgrade() {

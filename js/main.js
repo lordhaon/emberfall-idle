@@ -12,7 +12,11 @@ w.onload = () => {
   const t = document.createElement('script'); t.src = 'js/tavern.js';
   t.onload = () => {   // then bag.js (bag space, food, exhaustion)
     const b = document.createElement('script'); b.src = 'js/bag.js';
-    b.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+    b.onload = () => {   // then party.js (companions, escorts, guild)
+      const pt = document.createElement('script'); pt.src = 'js/party.js';
+      pt.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+      document.body.appendChild(pt);
+    };
     document.body.appendChild(b);
   };
   document.body.appendChild(t);

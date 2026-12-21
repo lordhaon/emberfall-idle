@@ -512,6 +512,23 @@ function render(dt) {
       if (!blink) M.fx.draw(frame);
     }
   }
+  // the party behind the hero: a companion, then escorts
+  for (const a of ALLIES) {
+    a.t += dt; if (a.hurt > 0) a.hurt -= dt;
+    let off = 0, p;
+    if (a.act) {
+      a.act.t += dt; const k = Math.min(1, a.act.t / a.act.dur);
+      off = Math.sin(k * Math.PI) * a.act.reach;
+      if (!a.act.fired && a.act.t >= a.act.hitAt) { a.act.fired = true; a.act.onHit(); }
+      if (a.act.t >= a.act.dur) a.act = null;
+    }
+    if (a.down) p = { crouch: 0, fx: -2, fy: -14, bx: 3, by: -14 };
+    else if (phase === 'walk') p = walkPose(a.who, a.t + 0.4);
+    else p = restPose(a.who, a.t + 0.7);
+    const r = posed(withShield(a.who, p), a.look); a.last = r;
+    const blink = a.hurt > 0 && Math.floor(a.hurt * 30) % 2 === 0;
+    drawPosed(frame, r, a.x + off + (p.x || 0), GROUND + (p.y || 0), false, { alpha: a.down ? 0.6 : 0.95, flash: blink ? { color: 0xff5050ff, amount: 0.5 } : null, glowT: a.t, rotate: a.down ? -Math.PI / 2 : 0 });
+  }
   // the hero
   if (H.look) {
     const { p, off, rot } = heroPose(dt);
@@ -599,6 +616,50 @@ function drawHud(hd, dt) {
   }
 }
 
+// ---------- the party ----------
+const ALLIES = [];
+const allyOf = (key) => ALLIES.find((a) => a.key === key);
+const allyTop = (a) => (a.last ? [a.x + 2, GROUND + a.last.y0 - 2] : [a.x, GROUND - 40]);
+function whoOf(spec) {
+  const w = spec.gear && spec.gear.weapon ? spec.gear.weapon.base : null;
+  return { weapon: spec.cls === 'wizard' && !w ? 'quarterstaff' : w, shield: !!(spec.gear && spec.gear.offhand) && !(w && TWO[w]), off: spec.gear && spec.gear.offWeapon && !(w && TWO[w]) ? spec.gear.offWeapon.base : null };
+}
+// list: [{ key, spec, down }] (a companion first, then escorts); behind the hero, one after another
+function setAllies(list) {
+  const keep = ALLIES.splice(0);
+  (list || []).forEach((it, i) => {
+    const old = keep.find((a) => a.key === it.key), key = JSON.stringify(it.spec);
+    const a = old && old.specKey === key ? old : { key: it.key, specKey: key, look: buildLook(it.spec), who: whoOf(it.spec), t: Math.random() * 3, hurt: 0, act: null, last: null };
+    a.key = it.key; a.x = HERO_X - 24 - i * 20; a.down = !!it.down;
+    ALLIES.push(a);
+  });
+}
+// an ally's attack: a step forward and the blow (a spell flies from its hand)
+function allyStrike(key, info, onHit) {
+  const a = allyOf(key);
+  const land = () => {
+    if (info.hit) { impactOnMonster(info); number(info.crit ? info.dmg + '!' : info.dmg, monTop(), info.crit ? 'crit' : 'out'); }
+    else number('MISS', monTop(), 'miss');
+    if (onHit) onHit();
+  };
+  if (!a) { land(); return; }
+  if (info.fx && info.fx !== 'melee') {
+    a.act = { t: 0, dur: 0.5, reach: 3, hitAt: 0.15, fired: false, onHit: () => { const h = [a.x + 10, GROUND - 22], b = monCenter(); bolt(fireball, h, b, 240, { radius: 3, light: 0.8 }, land); } };
+  } else a.act = { t: 0, dur: 0.5, reach: Math.max(0, M.x - a.x - 40), hitAt: 0.25, fired: false, onHit: land };
+}
+// the monster hits an ally
+function strikeAlly(key, info, onHit) {
+  const a = allyOf(key);
+  const land = () => {
+    if (a) {
+      if (info.hit || info.special) { if (info.dmg > 0) { a.hurt = 0.25; spawn(hitFlash, { x: a.x, y: GROUND, side: -1 }); shake(1.2, 0.15); number(info.dmg, allyTop(a), 'in'); } else number('0', allyTop(a), 'miss'); }
+      else number('MISS', allyTop(a), 'miss');
+    }
+    if (onHit) onHit();
+  };
+  M.act = { kind: 'lunge', t: 0, dur: 0.5, hitAt: 0.22, onHit: land, fired: false };
+}
+
 // ---------- the API game.js uses ----------
 const EFX = {
   LW, LH, init, draw, size,
@@ -611,7 +672,9 @@ const EFX = {
     const w = spec.gear && spec.gear.weapon ? spec.gear.weapon.base : null;
     H.who = { weapon: spec.cls === 'wizard' && !w ? 'quarterstaff' : w, shield: !!(spec.gear && spec.gear.offhand) && !(w && TWO[w]), off: spec.gear && spec.gear.offWeapon && !(w && TWO[w]) ? spec.gear.offWeapon.base : null };
   },
-  setMonster,
+  setMonster, setAllies, allyStrike, strikeAlly,
+  allyDown(key, down) { const a = allyOf(key); if (a) a.down = !!down; },
+  allyHeal(key, amt) { const a = allyOf(key); if (a) number('+' + amt, allyTop(a), 'heal'); },
   // phases: walk (the road scrolls), fight, camp (campfire), town (standing still), down; text: a line shown in camp or town
   setPhase(p, text) {
     phase = p; phaseText = text === undefined ? (p === 'camp' ? 'Long rest' : '') : text;
