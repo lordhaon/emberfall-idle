@@ -495,12 +495,18 @@
       if (rest) btns.push('<button class="btn" data-breakcamp>' + (rest.kind === 'short' ? 'Stop resting' : t.at != null ? 'Leave the inn' : 'Break camp') + '<small>now, without the rest</small></button>');
       h += '<div class="mapbtns">' + btns.join('') + '</div>';
       if (t.at != null) {
-        h += '<h4>Roads from here</h4><div class="mapbtns">';
-        for (const z of t.towns) if (z !== t.at) h += '<button class="btn" data-go="' + z + '"' + (rest ? ' disabled' : '') + '>' + esc(ZONES[z].name) + '<small>' + roadRange(t.at, z) + '</small></button>';
-        const fresh = [0, 1, 2, 3].some((z) => allowed(z) && t.towns.indexOf(z) < 0);
-        h += '<button class="btn' + (fresh ? ' primary' : '') + '" data-wander' + (rest ? ' disabled' : '') + '>Wander<small>Survival DC ' + WANDER_DC + (fresh ? ', may find a new town' : ', 25–200 steps') + '</small></button></div>';
-        const locked = [0, 1, 2, 3].filter((z) => !allowed(z));
-        if (locked.length) h += '<p class="muted">Too dangerous yet: ' + locked.map((z) => esc(ZONES[z].name) + ' (level ' + TOWN_LEVEL[z] + ')').join(', ') + '.</p>';
+        // saved towns: every town you have reached (known routes, half the steps); new towns: the rest
+        h += '<h4>Saved towns</h4><div class="mapbtns">';
+        for (const z of [0, 1, 2, 3].filter(knows)) {
+          if (z === t.at) h += '<button class="btn" disabled>' + esc(ZONES[z].name) + '<small>📍 you are here</small></button>';
+          else h += '<button class="btn" data-go="' + z + '"' + (rest || !allowed(z) ? ' disabled' : '') + '>' + esc(ZONES[z].name) + '<small>' + (allowed(z) ? roadRange(t.at, z) : 'level ' + TOWN_LEVEL[z]) + '</small></button>';
+        }
+        h += '</div>';
+        const unfound = [0, 1, 2, 3].filter((z) => !knows(z)), fresh = unfound.some(allowed);
+        h += '<h4>New towns</h4><div class="mapbtns">';
+        for (const z of unfound) h += '<button class="btn' + (allowed(z) ? ' primary' : '') + '" data-go="' + z + '"' + (rest || !allowed(z) ? ' disabled' : '') + '>' + esc(ZONES[z].name) + '<small>' + (allowed(z) ? roadRange(t.at, z) + ' · first trip' : '🔒 level ' + TOWN_LEVEL[z]) + '</small></button>';
+        h += '<button class="btn" data-wander' + (rest ? ' disabled' : '') + '>Wander<small>Survival DC ' + WANDER_DC + (fresh ? ', may find a new town' : ', 25–200 steps') + '</small></button></div>';
+        if (!unfound.length) h += '<p class="muted">You have found every town.</p>';
         h += '<div class="board"><h4>Quest Board · ' + esc(s.quests.day) + '</h4>' + s.quests.board.map((q) => questCard(q, true)).join('') + '</div>';
         h += tokenShopHtml();
       }
