@@ -44,6 +44,7 @@ export const BODIES = {
   tiefling: { leg: 1.02, torso: 1, arm: 1, girth: 0.96, head: 1 },
   dragonborn: { leg: 1.06, torso: 1.08, arm: 1.06, girth: 1.14, head: 1.08 },
   goblin: { leg: 0.6, torso: 0.7, arm: 0.78, girth: 0.82, head: 1.15 },
+  bullywug: { leg: 0.7, torso: 0.8, arm: 0.85, girth: 1.0, head: 1.2 },
   skeleton: { leg: 1, torso: 1, arm: 1, girth: 0.62, head: 0.95 },
   ogre: { leg: 1.3, torso: 1.45, arm: 1.4, girth: 1.75, head: 1.2 },
   boneking: { leg: 1.25, torso: 1.3, arm: 1.25, girth: 0.8, head: 1.15 },
@@ -605,6 +606,11 @@ function monsterLook(spec) {
     const skin = ['#7fae4a', '#a0703a', '#6a8a9a', '#a03a3a'][tint % 4];
     set(all, mat(skin)); set([PART.chest, PART.waist, PART.pelvis, PART.thighN, PART.thighF], mat('#6a4428'));
     set([PART.upperN, PART.upperF], mat(skin)); feat = { goblinEars: true, nose: true }; set([PART.ears, PART.nose], mat(skin)); eye = '#ffe14a';
+  } else if (kind === 'bullywug') {
+    // frog-folk of the fen: mottled green skin, a reed kilt, big gold eyes, no ears
+    const skin = '#5a7a3e';
+    set(all, mat(skin)); set([PART.waist, PART.pelvis, PART.thighN, PART.thighF], mat('#7a6a3a'));
+    feat = { nose: false }; eye = '#ffcf3a';
   } else if (kind === 'skeleton' || kind === 'boneking') {
     const bone = ['#e8e4d8', '#f0d8b0', '#d8d8e8', '#d0d0e8'][tint % 4];
     set(all, mat(bone)); feat = { skull: true }; noEyes = true;

@@ -194,26 +194,30 @@
     }
 
     // ---------- escorts ----------
+    // an escort's destination: a town id (an old save's zone number means that zone's base town)
+    const tid = (to) => (typeof to === 'number' ? 'b' + to : to);
+    const tz = (to) => { const d = Wd.townById(tid(to)); return d ? d.z : 0; };
+    const tname = (to) => { const d = Wd.townById(tid(to)); return d ? d.name : '?'; };
     function escortOffer(name, to, why, reward, guild) {
       const p = ensure();
       if (p.escorts.length >= MAX_ESCORTS || to == null) return false;
-      const e = { id: 'e:' + uid(), name, to, reward: reward || ESCORT_PAY[to], guild: !!guild, hp: 0, maxHp: 0 };
+      const e = { id: 'e:' + uid(), name, to, reward: reward || ESCORT_PAY[tz(to)], guild: !!guild, hp: 0, maxHp: 0 };
       e.maxHp = 10 + S().level * 4; e.hp = e.maxHp;
-      api.modal('<h3>Escort ' + esc(name) + '?</h3><p class="muted">' + esc(why) + '</p><p>Take them to <b>' + esc(ZONES[to].name) + '</b> for ' + fmt(e.reward) + ' gold' + (guild ? ' and guild points' : '') + '.</p><p class="muted">Escorts walk with you but don\'t fight. Monsters may hit them (' + e.maxHp + ' HP); if they drop, the escort fails. They don\'t take your companion\'s place.</p>', [
+      api.modal('<h3>Escort ' + esc(name) + '?</h3><p class="muted">' + esc(why) + '</p><p>Take them to <b>' + esc(tname(to)) + '</b> for ' + fmt(e.reward) + ' gold' + (guild ? ' and guild points' : '') + '.</p><p class="muted">Escorts walk with you but don\'t fight. Monsters may hit them (' + e.maxHp + ' HP); if they drop, the escort fails. They don\'t take your companion\'s place.</p>', [
         { text: 'No', fn: () => {} },
-        { text: 'Take them', primary: true, fn: () => { p.escorts.push(e); say('You agree to escort ' + name + ' to ' + ZONES[to].name + '.', 'g'); api.partyChanged(); api.save(); } },
+        { text: 'Take them', primary: true, fn: () => { p.escorts.push(e); say('You agree to escort ' + name + ' to ' + tname(to) + '.', 'g'); api.partyChanged(); api.save(); } },
       ]);
       return true;
     }
-    function onTown(z) {
-      const p = ensure(), done = p.escorts.filter((e) => e.to === z);
+    function onTown(z, id) {
+      const p = ensure(), done = p.escorts.filter((e) => tid(e.to) === id);
       for (const e of done) {
         api.gainGold(e.reward);
         if (e.guild) addPts(3);
-        say('You bring ' + e.name + ' safely to ' + ZONES[z].name + ': +' + fmt(e.reward) + ' gold' + (e.guild ? ', +3 guild points' : '') + '.', 'g');
+        say('You bring ' + e.name + ' safely to ' + tname(id) + ': +' + fmt(e.reward) + ' gold' + (e.guild ? ', +3 guild points' : '') + '.', 'g');
         api.toast('✅ Escort done +' + fmt(e.reward) + 'g'); sfx('quest');
       }
-      if (done.length) { p.escorts = p.escorts.filter((e) => e.to !== z); api.partyChanged(); }
+      if (done.length) { p.escorts = p.escorts.filter((e) => done.indexOf(e) < 0); api.partyChanged(); }
     }
     // after a fight: fallen escorts give up; fallen companions need rest
     function afterFight(sim) {
@@ -288,14 +292,14 @@
       if (r < 0.7) {
         // someone under attack: win and they are grateful
         const m = api.makeMonster(Wd.randomType(z), z, Wd.zoneStage(z));
-        m.rescue = { name: pick(NAMES), to: t.to != null ? t.to : null };
+        m.rescue = { name: pick(NAMES), to: t.toTown || null };
         say('Shouts ahead! A ' + m.name + ' has a traveller cornered. You rush in.', 'm');
         return { fight: m };
       }
-      if (t.to != null && ensure().escorts.length < MAX_ESCORTS) {
+      if (t.toTown && ensure().escorts.length < MAX_ESCORTS) {
         const n = pick(NAMES);
-        say('A traveller, ' + n + ', asks if they can walk with you to ' + ZONES[t.to].name + '.');
-        escortOffer(n, t.to, n + ' is afraid to travel the road alone.');
+        say('A traveller, ' + n + ', asks if they can walk with you to ' + tname(t.toTown) + '.');
+        escortOffer(n, t.toTown, n + ' is afraid to travel the road alone.');
       }
       return null;
     }
@@ -335,7 +339,7 @@
         q.id = 'g:' + d + ':' + i; q.guild = true; q.title = 'Guild: ' + q.title; q.reward.gold = Math.round(q.reward.gold * 1.5);
         b.contracts.push({ q, taken: false });
       }
-      const dest = [0, 1, 2, 3].filter((x) => x !== z && Wd.allowed(x));
+      const dest = [0, 1, 2, 3].filter((x) => 'b' + x !== S().travel.town && Wd.allowed(x));
       if (dest.length) b.contracts.push({ escort: { name: pick(NAMES), to: pick(dest) }, taken: false });
       for (let i = 0; i < 2; i++) { let c = make({ src: 'guild', z }); while (b.hires.some((h) => h.c.name === c.name)) c = make({ src: 'guild', z }); b.hires.push({ c, fee: c.terms.wage || WAGE[z] + 15 * S().level, taken: false }); }
       g.board = b;
@@ -343,9 +347,9 @@
     }
     function hallHtml() {
       const s = S(), g = s.guild, z = s.travel.at, rk = guildRank(), money = s.gold;
-      let h = '<div class="qhead"><b>🏛 ' + GUILD + ' · ' + esc(ZONES[z].name) + ' hall</b><button class="btn small" data-hleave>Back to town</button></div>';
+      let h = '<div class="qhead"><b>🏛 ' + GUILD + ' · ' + esc(api.town().name) + ' hall</b><button class="btn small" data-hleave>Back to town</button></div>';
       if (!g.joined) {
-        return h + '<p>The one guild open to all who walk the roads. Members take contracts, hire hands, and sell monster parts.</p><button class="btn primary" data-gjoin>Join the guild<small>free</small></button>' + partsBlock(false);
+        return h + '<p>The one guild open to all who walk the roads. Members take contracts, hire hands, and sell monster parts.</p><button class="btn primary" data-gjoin>Join the guild<small>free</small></button>' + mapBlock() + partsBlock(false);
       }
       const next = RANKS[rk + 1];
       h += '<div class="restbox">Rank <b>' + RANKS[rk][1] + '</b> · ' + g.pts + ' points' + (next ? ' · ' + (next[0] - g.pts) + ' more for ' + next[1] : '') + '<br><span class="muted">' + (PERKS.slice(1, rk + 1).join(' · ') || 'No perks yet: Iron rank brings the first.') + '</span></div>';
@@ -353,14 +357,20 @@
       h += '<h4>Contracts</h4>';
       b.contracts.forEach((k, i) => {
         if (k.q) h += '<div class="row"><span>' + esc(k.q.title) + '<br><span class="muted">' + esc(k.q.text) + ' · ' + fmt(k.q.reward.gold) + 'g, +' + (rk >= 4 ? 4 : 2) + ' pts</span></span>' + (k.taken ? '<span class="muted">taken</span>' : '<button class="btn small" data-gtake="' + i + '">Take</button>') + '</div>';
-        else h += '<div class="row"><span>Escort ' + esc(k.escort.name) + ' to ' + esc(ZONES[k.escort.to].name) + '<br><span class="muted">' + fmt(ESCORT_PAY[k.escort.to]) + 'g, +3 pts</span></span>' + (k.taken ? '<span class="muted">taken</span>' : '<button class="btn small" data-gtake="' + i + '">Take</button>') + '</div>';
+        else h += '<div class="row"><span>Escort ' + esc(k.escort.name) + ' to ' + esc(tname(k.escort.to)) + '<br><span class="muted">' + fmt(ESCORT_PAY[tz(k.escort.to)]) + 'g, +3 pts</span></span>' + (k.taken ? '<span class="muted">taken</span>' : '<button class="btn small" data-gtake="' + i + '">Take</button>') + '</div>';
       });
       h += '<h4>Hands for hire</h4>' + (comp() ? '<p class="muted">You already have a companion (' + esc(comp().name) + ').</p>' : '');
       b.hires.forEach((k, i) => {
         const st = statsOf(k.c);
         h += '<div class="row"><span>' + esc(label(k.c)) + '<br><span class="muted">' + st.maxHp + ' HP · AC ' + st.ac + ' · ' + esc(termsText(k.c)) + ' Fee now: ' + fmt(k.fee) + 'g</span></span>' + (k.taken ? '<span class="muted">hired</span>' : '<button class="btn small" data-ghire="' + i + '"' + (comp() || money < k.fee ? ' disabled' : '') + '>Hire</button>') + '</div>';
       });
-      return h + partsBlock(true);
+      return h + mapBlock() + partsBlock(true);
+    }
+    // a map to a town nobody has told you about: the route roll always succeeds (one a day)
+    function mapBlock() {
+      const mi = Wd.mapInfo();
+      return '<h4>Maps</h4><div class="row"><span>A map to a town near ' + esc(api.town().name) + '<br><span class="muted">you will follow it without a roll · one a day</span></span>' +
+        (mi.sold ? '<span class="muted">sold out today</span>' : '<button class="btn small" data-gmap' + (S().gold < mi.price ? ' disabled' : '') + '>' + fmt(mi.price) + 'g</button>') + '</div>';
     }
     function partsBlock(canSell) {
       const g = S().guild, keys = Object.keys(g.parts).filter((k) => g.parts[k].n > 0);
@@ -375,6 +385,7 @@
     function bindHall(p) {
       const s = S(), g = s.guild;
       const lv = p.querySelector('[data-hleave]'); if (lv) lv.onclick = () => api.closeHall();
+      const mp = p.querySelector('[data-gmap]'); if (mp) mp.onclick = () => { Wd.buyMap(); api.dirty(); };
       const j = p.querySelector('[data-gjoin]'); if (j) j.onclick = () => { g.joined = true; say('You sign the ledger of ' + GUILD + '. Copper rank.', 'g'); sfx('quest'); api.dirty(); api.save(); };
       p.querySelectorAll('[data-gtake]').forEach((btn) => btn.onclick = () => {
         const k = board().contracts[+btn.dataset.gtake]; if (!k || k.taken) return;
@@ -415,7 +426,7 @@
         h += '<div class="quest"><b>No companion</b><div class="qd muted">One NPC can join you. They ask: tavern friends after a good talk, adventurers you meet on the road, people you rescue. Or hire one at a guild hall.</div></div>';
       }
       if (p.escorts.length) {
-        h += '<h4>Escorting (doesn\'t use the party slot)</h4>' + p.escorts.map((e) => '<div class="row"><span>🧳 ' + esc(e.name) + ' → ' + esc(ZONES[e.to].name) + '<br><span class="muted">❤ ' + e.hp + ' / ' + e.maxHp + ' · ' + fmt(e.reward) + 'g on arrival</span></span><button class="btn small" data-pdrop="' + esc(e.id) + '">Leave them</button></div>').join('');
+        h += '<h4>Escorting (doesn\'t use the party slot)</h4>' + p.escorts.map((e) => '<div class="row"><span>🧳 ' + esc(e.name) + ' → ' + esc(tname(e.to)) + '<br><span class="muted">❤ ' + e.hp + ' / ' + e.maxHp + ' · ' + fmt(e.reward) + 'g on arrival</span></span><button class="btn small" data-pdrop="' + esc(e.id) + '">Leave them</button></div>').join('');
       }
       const g = s.guild, rk = guildRank();
       h += '<h3>Guild</h3><div class="quest"><b>' + GUILD + '</b><div class="qd muted">' + (g.joined ? 'Rank ' + RANKS[rk][1] + ' · ' + g.pts + ' point' + (g.pts === 1 ? '' : 's') + '. Contracts, hirelings and monster parts at the guild hall in any town.' : 'Not a member. Visit the guild hall in any town to join.') + '</div></div>';
@@ -432,7 +443,7 @@
     }
 
     return { ensure, comp, statsOf, lookOf, label, termsText, offer, join, leave, strike, daily, takeCut, firstPick, onWin, rescued,
-      allies, rest, afterFight, sceneList, onTown, tavernAsk, roadStep, hallHtml, bindHall, onQuestClaimed, xpMult, partsStacks,
+      allies, rest, afterFight, sceneList, onTown, tavernAsk, roadStep, escortOffer, hallHtml, bindHall, onQuestClaimed, xpMult, partsStacks,
       panelHtml, bindPanel, bagUsed, BAG_SLOTS, guildRank, GUILD };
   };
 })(window);

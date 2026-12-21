@@ -322,6 +322,7 @@
     gasspore: { dmg: 'bludgeoning', deathBurst: { name: 'Death Burst', save: 'con', dmg: 'poison', mult: 1.5 } },
     wisp: { dmg: 'lightning', resist: ['lightning'], special: { name: 'Shock', save: 'dex', dmg: 'lightning', recharge: 5, mult: 1.1, magic: true } },
     goblin: { dmg: 'slashing' },
+    bullywug: { dmg: 'piercing', attackName: 'Spear' },   // 5e Bullywug: frog-folk of the swamps
     skeleton: { dmg: 'piercing', vuln: ['bludgeoning'], immune: ['poison'] },
     ghost: { dmg: 'necrotic', resistNonmagic: true, resist: ['acid', 'fire', 'lightning'], immune: ['poison', 'cold', 'necrotic'] },
     skull: { dmg: 'fire', immune: ['fire', 'poison'], special: { name: 'Flame Spit', save: 'dex', dmg: 'fire', recharge: 5, mult: 1.2 } },

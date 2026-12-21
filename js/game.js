@@ -16,11 +16,16 @@
   const ROUND_SECONDS = 1.6;         // the offline sim's pace per round
 
   // ---------- zones ----------
+  // the four zones (the user approved these names, themes and bosses, 2026-12-21); town: the zone's base town
   const ZONES = [
-    { name: 'Ashen Meadows', sky: ['#1d1530', '#3d1f3f', '#7a3040', '#c4583a'], far: '#2e1a34', near: '#3f2238', ground: '#3a2418', top: '#6b4426', enemies: ['slime', 'bat', 'snake', 'mushroom'], boss: 'ogre', bossName: 'Gorrak the Ogre' },
-    { name: 'Cinderwood', sky: ['#140f1c', '#2a1424', '#5a1e1e', '#a8401e'], far: '#22161c', near: '#2e1a16', ground: '#2a1a12', top: '#55301a', enemies: ['goblin', 'mushroom', 'snake', 'wisp'], boss: 'wyrm', bossName: 'The Cinder Wyrm' },
-    { name: 'Bone Crypt', sky: ['#0c0c18', '#16162a', '#22223e', '#3a3a5e'], far: '#1a1a2a', near: '#24243a', ground: '#262632', top: '#46465c', enemies: ['skeleton', 'ghost', 'bat', 'eyeball', 'skull'], boss: 'boneking', bossName: 'The Bone King' },
-    { name: 'Emberpeak', sky: ['#1a0a0a', '#3a1010', '#7a2010', '#e05a1a'], far: '#2a0e0e', near: '#3a1410', ground: '#2e1610', top: '#5a2414', enemies: ['goblin', 'wisp', 'skull', 'eyeball', 'skeleton'], boss: 'wyrm', bossName: 'Emberpeak Wyrm' },
+    { name: 'The Greenmarch', town: 'Millbrook', sky: ['#1a1a34', '#3a3456', '#7a5a6a', '#d8945a'], far: '#1e3426', near: '#25432b', ground: '#2c3a1c', top: '#4f7a2c',
+      weather: ['fireflies', 'leaves'], enemies: ['slime', 'bat', 'snake', 'frog', 'myconid', 'goblin'], boss: 'ogre', bossName: 'Gorrak the Ogre', bossTint: 0 },
+    { name: 'The Drowned Fen', town: 'Reedhollow', sky: ['#0e1418', '#1a2628', '#2c3e38', '#4a5e50'], far: '#18261f', near: '#1f3226', ground: '#1c261a', top: '#34452a',
+      weather: ['fog', 'rain'], enemies: ['constrictor', 'ochre', 'stirge', 'wisp', 'gasspore', 'bullywug'], boss: 'behir', bossName: 'The Fen Serpent', bossTint: 3 },
+    { name: 'The Frostfell', town: 'Hearthold', sky: ['#070a1c', '#101a3a', '#1e3260', '#3a5a8a'], far: '#2a3a5a', near: '#3a4e70', ground: '#a8b8d0', top: '#e6eefa',
+      weather: ['aurora', 'snow'], enemies: ['icemephit', 'skeleton', 'zombie', 'ghoul', 'specter', 'banshee', 'hobgoblin'], boss: 'wyvern', bossName: 'Rimefang', bossTint: 2 },
+    { name: 'Starfall Crater', town: 'Ashgate', sky: ['#12060a', '#2e0a10', '#6a1414', '#c03a1a'], far: '#1a1014', near: '#24161a', ground: '#1a1418', top: '#3a2a30',
+      weather: ['stars', 'embers'], enemies: ['magmamephit', 'skull', 'gazer', 'bugbear', 'claw', 'mimic'], boss: 'wyrm', bossName: 'The Star Wyrm', bossTint: 0 },
   ];
   // names: the 5e book creature, with the zone it lives in (the user's pick)
   const BOOK_NAMES = {
@@ -28,9 +33,9 @@
     ochre: 'Ochre Jelly', gelcube: 'Gelatinous Cube', stirge: 'Stirge', batswarm: 'Swarm of Bats', constrictor: 'Giant Constrictor Snake', frog: 'Giant Frog',
     magmamephit: 'Magma Mephit', icemephit: 'Ice Mephit', specter: 'Specter', banshee: 'Banshee', claw: 'Crawling Claw', gazer: 'Gazer',
     hobgoblin: 'Hobgoblin', bugbear: 'Bugbear', zombie: 'Zombie', ghoul: 'Ghoul', snake: 'Giant Poisonous Snake', wisp: "Will-o'-Wisp",
-    ghost: 'Ghost', skull: 'Flameskull', eyeball: 'Spectator', goblin: 'Goblin', skeleton: 'Skeleton', mimic: 'Mimic',
+    ghost: 'Ghost', skull: 'Flameskull', eyeball: 'Spectator', goblin: 'Goblin', skeleton: 'Skeleton', mimic: 'Mimic', bullywug: 'Bullywug', boneking: 'Bone King',
   };
-  const ZONE_WORD = ['Ashen', 'Cinderwood', 'Crypt', 'Emberpeak'];
+  const ZONE_WORD = ['Greenmarch', 'Fen', 'Frost', 'Crater'];
   const monName = (type, z) => ZONE_WORD[z] + ' ' + BOOK_NAMES[type];
   // a zone list names a type; some types come in versions, each its own monster with its own ability
   // each version equally likely (a tuning choice)
@@ -145,10 +150,11 @@
     return m;
   }
   // the area's boss, at the strength of its last stage
-  function makeBoss(z) {
+  function makeBoss(z, kind, name, tint, crUp) {
     const zone = ZONES[z];
-    const m = R.makeMonster(R.stageCrIndex(z * 5 + 5) + R.BOSS_STEP, { kind: zone.boss, hpMult: R.BOSS_HP, xpMult: 3, goldMult: 5 });
-    m.type = zone.boss; m.tint = 0; m.name = zone.bossName; m.boss = true;
+    kind = kind || zone.boss;
+    const m = R.makeMonster(R.stageCrIndex(z * 5 + 5) + R.BOSS_STEP + (crUp || 0), { kind, hpMult: R.BOSS_HP, xpMult: 3, goldMult: 5 });
+    m.type = kind; m.tint = tint != null ? tint : zone.bossTint || 0; m.name = name || zone.bossName; m.boss = true;
     return m;
   }
 
@@ -199,7 +205,7 @@
     if (S.travel.hold) { holdUp(); return; }
     FX.setMonster(null); setPhase('road');
   }
-  function enterTown() { FX.setMonster(null); showZone(); setPhase('town', ZONES[S.travel.at].name); dirty = true; }
+  function enterTown() { FX.setMonster(null); showZone(); setPhase('town', Wd.here().name); dirty = true; }
   function doStep() {
     const r = Wd.rollStep(false);
     if (!r || !r.arrived) Bg.roadStep(false);
@@ -1071,7 +1077,7 @@
         const fell = Pt.afterFight(true);
         if (!f.won || f.heroDown || res.hp <= 0 || fell) { if (!f.won) { out.downs++; S.stats.downs++; } res.hp = Math.max(1, res.hp); startRest('long', at(), true); continue; }
       } else if (r && r.hold) { out.held = r.hold.name; break; }
-      else if (r && r.arrived) { out.arrived = ZONES[S.travel.at].name; break; }
+      else if (r && r.arrived) { out.arrived = Wd.here().name; break; }
       if (below() && !S.rest) startRest(C.hitDice(res, stats) > 0 ? 'short' : 'long', at(), true);
     }
     out.gold = S.gold - out.goldFrom;
@@ -1104,7 +1110,7 @@
     if (o.rests) h += '<div class="row"><span>Rests finished</span><b>' + o.rests + '</b></div>';
     if (o.arrived) h += '<div class="row"><span>Arrived</span><b>' + esc(o.arrived) + '</b></div>';
     if (o.held) h += '<div class="row"><span>Waiting for you</span><b style="color:var(--ember2)">' + esc(o.held) + '</b></div>';
-    else if (S.travel.at != null && !o.arrived) h += '<div class="row"><span>Waiting in town</span><b>' + esc(ZONES[S.travel.at].name) + '</b></div>';
+    else if (S.travel.at != null && !o.arrived) h += '<div class="row"><span>Waiting in town</span><b>' + esc(Wd.here().name) + '</b></div>';
     h += '<div class="row"><span>Monsters defeated</span><b>' + o.kills + '</b></div>';
     h += '<div class="row"><span>Experience</span><b>+' + fmt(o.xp) + '</b></div>';
     h += '<div class="row"><span>Gold</span><b>+' + fmt(o.gold) + '</b></div>';
@@ -1220,12 +1226,14 @@
     S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, adSkipRest, noteBeast, adAvailable, BAG_MAX, sfx, partyStep: (z, sim) => Pt.roadStep(z, sim), openHall: () => { hallOpen = true; tavernOpen = false; lastPanel = ''; dirty = true; }, bagFull: () => Bg.full(), bagTokenUp: () => Bg.tokenUpgrade(), addFood: (k, n) => Bg.addFood(k, n), foodName: (k) => Bg.FOODS[k].name,
     dirty: () => { dirty = true; },
     openTavern: () => { tavernOpen = true; lastPanel = ''; dirty = true; },
-    tavernName: (z) => Tv.name(z),
+    tavernName: () => Tv.name(),
+    actDone: (z) => St.actDone(z), actName: (a) => St.actName(a), storyStep: (q, z, sim) => St.step(q, z, sim), onEvent: (z, ok, sim) => St.onEvent(z, ok, sim),
+    storyKill: (m, sim) => St.kill(m, sim), storyButton: () => St.button(), storyTalk: () => St.talk(), storyHtml: () => St.html(),
     innMinutes: () => Math.round(LONG_REST_MS * Tv.innMult() / 60000),
     onQuestClaimed: (q) => { Tv.onQuestClaimed(q); Pt.onQuestClaimed(q); },
     setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
     onRoad: () => { resume(); dirty = true; },
-    onTown: (z, isNew, sim) => { restockShop(true); Pt.onTown(z); if (!sim) { sfx('town'); toast((isNew ? '🏘 New town: ' : '🏘 ') + ZONES[z].name); enterTown(); } },
+    onTown: (z, isNew, sim, id) => { restockShop(true); Pt.onTown(z, id); if (!sim) { sfx('town'); toast((isNew ? '🏘 New town: ' : '🏘 ') + esc(Wd.here().name)); enterTown(); St.arrive(id); } },
   });
 
   // the tavern in town (js/tavern.js)
@@ -1237,6 +1245,7 @@
     bagFull: () => Bg.full(),
     bag: () => Bg,
     askJoin: (p, rel) => Pt.tavernAsk(p, rel, S.travel.at),
+    town: () => Wd.here(),
     closeTavern: () => { tavernOpen = false; lastPanel = ''; dirty = true; },
   }, Wd);
 
@@ -1250,6 +1259,17 @@
     tavernRel: (id, n) => Tv.adjust(id, n),
     manage: (who) => { viewId = who; tab = 'hero'; heroSub = 'gear'; gotoTab('hero'); dirty = true; },
     closeHall: () => { hallOpen = false; lastPanel = ''; dirty = true; },
+    town: () => Wd.here(),
+  }, Wd);
+
+  // the campaign: four acts, one per zone, told in dialogue with choices (js/story.js)
+  const St = window.EFStory({
+    R, C, ZONES, esc, fmt, toast, modal, sfx, save, gainGold, gainXp, addItem, makeMonster, makeBoss, rarSpan,
+    S: () => S, stats: () => stats,
+    dirty: () => { dirty = true; },
+    escort: (name, to, why, reward) => Pt.escortOffer(name, to, why, reward, false),
+    modalOpen: () => $('modal').classList.contains('on'),
+    busy: () => BF.on,
   }, Wd);
   // the party member the Hero tab is showing
   const HERO_VIEW = { isHero: true, get name() { return S.name; }, get equip() { return S.equip; }, get bag() { return S.bag; }, get cls() { return S.cls; }, get race() { return S.race; }, get sub() { return S.sub; }, get scores() { return S.scores; }, get stats() { return stats; }, get res() { return S.res; }, full: () => Bg.full(), recalc: () => recalc() };
@@ -1288,7 +1308,7 @@
     const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
     if (S) {
       if (B.mode === 'idle') tickIdle(dt);
-      dailyT += dt; if (dailyT > 5) { dailyT = 0; if (Wd.daily()) { toast('📜 New quests on the board'); dirty = true; } if (Bg.buffKey() !== buffWas) { buffWas = Bg.buffKey(); recalc(); dirty = true; } if (Pt.daily()) dirty = true; }
+      dailyT += dt; if (dailyT > 5) { dailyT = 0; if (Wd.daily()) { toast('📜 New quests on the board'); dirty = true; } if (Bg.buffKey() !== buffWas) { buffWas = Bg.buffKey(); recalc(); dirty = true; } if (Pt.daily()) dirty = true; St.tick(); }
       A.music(musicNow());
       draw(dt);
       hud();
@@ -1328,5 +1348,5 @@
 
   // for testing in the browser console
   // debug (browser console): EF.forceNext = 'behir' makes the next fight that monster
-  window.EF = { forceNext: null, get S() { return S; }, get stats() { return stats; }, offline: (s) => offlineProgress(s), save, B, BF, forceStep: null, askHold, Pt };
+  window.EF = { forceNext: null, get S() { return S; }, get stats() { return stats; }, offline: (s) => offlineProgress(s), save, B, BF, forceStep: null, askHold, Pt, Wd, St, ZONES };
 })();

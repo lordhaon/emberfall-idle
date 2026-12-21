@@ -5,11 +5,12 @@ A hybrid idle / turn-based pixel-fantasy RPG for Android, on D&D 5e-style dice r
 ## Files
 - `index.html` — layout and styles.
 - `js/rules.js` — dice, six ability scores, races and subraces, the four classes, 5e weapons and armor, monsters by challenge rating, gear, potions. Balance knobs are near the top of the monster section: `SOLO_HP`, `SOLO_DMG`, `XP_MULT`, `GOLD_MULT`, `BOSS_STEP`, `BOSS_HP`, `stageCrIndex`.
-- `js/world.js` — travel and quests: roads between the four towns, what each step rolls (odds in `ODDS`), chests and the Mimic, NPCs, rares and bosses, narration lines, and the daily quest board.
+- `js/world.js` — travel and quests: the town web (a base town per zone, random towns you hear of, route rolls, favourites), zone unlocks, what each step rolls (odds in `ODDS`), chests and the Mimic, NPCs, rares and bosses, narration lines, and the daily quest board.
 - `js/audio.js` — sound: chiptune effects and one music loop per area (plus boss and town/rest), all synthesized with Web Audio; no audio files.
 - `js/tavern.js` — the tavern in each town: five named regulars and daily visitors; talk, listen in, drinks, gifts, Knucklebones, contests, trade; relationships (Unfriendly to Sworn) that unlock discounts, personal quests, better rumors and perks.
 - `js/bag.js` — the Bag of Holding: bag space (gear one slot each, potions and food 20 to a slot), bag upgrades (levels, gold, tokens, the Bag of Holding drop), food and 5e exhaustion from going without rations.
 - `js/party.js` — the party: one NPC companion (full 5e class at your level, own gear, bag and turns, joins on their own terms with a three-strike rule), escorts, and the Wayfarers' Guild (hall in every town: ranks, contracts, hirelings, monster parts).
+- `js/story.js` — the campaign, "The Ember Ward": four acts (one per zone, a guide in each base town), story quests, dialogue with choices, act rewards; finishing an act opens the next zone.
 - `js/combat.js` — turns, rests, the idle hero's choices. Shared by idle fights, the boss fight and offline progress.
 - `js/main.js` — start-up: loads the pixelfx scene (ES module), then `game.js`.
 - `js/scene.js` — the battle scene drawn with pixelfx: zone backdrop, hero, monsters, and every hit, spell and number as a pixelfx effect. `window.EFX`.

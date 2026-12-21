@@ -52,6 +52,15 @@ import * as sparkArc from '../pixelfx/fx/lightning/spark-arc.js';
 import * as lifeSteal from '../pixelfx/fx/shadow/life-steal.js';
 import * as stunned from '../pixelfx/fx/status/stunned.js';
 import * as poisoned from '../pixelfx/fx/status/poisoned.js';
+// weather, one or two per zone
+import * as wFireflies from '../pixelfx/fx/weather/fireflies.js';
+import * as wLeaves from '../pixelfx/fx/weather/falling-leaves.js';
+import * as wFog from '../pixelfx/fx/weather/fog.js';
+import * as wRain from '../pixelfx/fx/weather/rain.js';
+import * as wSnow from '../pixelfx/fx/weather/snow.js';
+import * as wAurora from '../pixelfx/fx/weather/aurora.js';
+import * as wStars from '../pixelfx/fx/weather/shooting-stars.js';
+const WEATHER = { fireflies: wFireflies, leaves: wLeaves, fog: wFog, rain: wRain, snow: wSnow, aurora: wAurora, stars: wStars };
 
 export const LW = 256, LH = 144, GROUND = 126;
 const HERO_X = 84, MON_X = 186;
@@ -105,6 +114,7 @@ function paintBackground(scroll) {
     }
   }
 }
+let weather = [], embersOn = true;
 const embers = Array.from({ length: 26 }, () => ({ x: Math.random() * LW, y: Math.random() * LH, s: 6 + Math.random() * 12 }));
 
 // ---------- the hero ----------
@@ -174,7 +184,7 @@ function castTrack(who) {
 const CRITTERS = { slime, bat, snake, wisp, ghost, skull, eyeball };
 const SLIME_PAL = [null, ['#1a0606', '#3a0c0a', '#6a1a12', '#a8301a', '#e05a2a', '#ff9a4a', '#ffe0b0'], ['#0a0618', '#1a1038', '#2a1a5a', '#4a2a8a', '#7a4ac0', '#b48aec', '#ecdcff'], ['#1a0408', '#3a0810', '#6a0e1c', '#a8182c', '#e03040', '#ff7a7a', '#ffd0d0']];
 const HUMANOID = {
-  goblin: { look: 'goblin', weapon: 'scimitar' }, skeleton: { look: 'skeleton', weapon: 'shortsword' },
+  goblin: { look: 'goblin', weapon: 'scimitar' }, bullywug: { look: 'bullywug', weapon: 'spear' }, skeleton: { look: 'skeleton', weapon: 'shortsword' },
   ogre: { look: 'ogre', weapon: 'greatclub' }, boneking: { look: 'boneking', weapon: 'greatsword' },
   hobgoblin: { look: 'hobgoblin', weapon: 'longsword', shield: true }, bugbear: { look: 'bugbear', weapon: 'mace' },
   zombie: { look: 'zombie', weapon: null }, ghoul: { look: 'ghoul', weapon: 'claws' },
@@ -494,7 +504,8 @@ function render(dt) {
   paintBackground(scroll);
   clearFrame(frame);
   // embers: little lights
-  for (const e of embers) { const i = Math.floor(e.y) * LW + Math.floor(e.x); if (i >= 0 && i < LW * LH) frame.light[i] = e.s > 13 ? 0xff6bcfff : 0xff3d8aff; }
+  if (embersOn) for (const e of embers) { const i = Math.floor(e.y) * LW + Math.floor(e.x); if (i >= 0 && i < LW * LH) frame.light[i] = e.s > 13 ? 0xff6bcfff : 0xff3d8aff; }
+  for (const w of weather) { w.update(dt); w.draw(frame, 'back'); }
   for (const e of live) e.f.draw(frame, 'back');
   if (campFx) campFx.draw(frame);
   // the monster
@@ -538,6 +549,7 @@ function render(dt) {
     drawPosed(frame, r, H.x + off + (p.x || 0), GROUND + (p.y || 0) - (rot ? 1 : 0), false, { alpha: H.down ? 0.7 : 1, flash: blink ? { color: 0xff5050ff, amount: 0.5 } : null, glowT: H.t, rotate: rot || 0 });
   }
   if (rageFx) rageFx.draw(frame);
+  for (const w of weather) w.draw(frame, 'front');
   for (const e of live) e.f.draw(frame, 'front');
 }
 
@@ -663,7 +675,12 @@ function strikeAlly(key, info, onHit) {
 // ---------- the API game.js uses ----------
 const EFX = {
   LW, LH, init, draw, size,
-  setZone(z, i) { zone = z; zoneSeed = i || 0; zoneColors(); },
+  setZone(z, i) {
+    zone = z; zoneSeed = i || 0; zoneColors();
+    // weather canvases are 320 x 180 with the origin 10 up from the bottom: sit the bottom on the scene's
+    weather = (z.weather || []).filter((k) => WEATHER[k]).map((k) => createFx(WEATHER[k], { x: LW / 2, y: LH - 10, seed: 3 + zoneSeed }));
+    embersOn = !z.weather || z.weather.indexOf('embers') >= 0;
+  },
   setHero(spec) {
     const key = JSON.stringify(spec);
     if (key === heroSpecKey) return;

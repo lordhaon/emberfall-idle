@@ -8,7 +8,17 @@
   'use strict';
 
   const STAGES_PER_ZONE = 5;
-  const TOWN_LEVEL = [1, 5, 9, 13];           // hero level that opens each area (the user's pick)
+  const ZONE_LEVEL = [1, 5, 10, 15];          // hero level that opens each zone, with the campaign act before it (the user's pick)
+  // the town web: one base town per zone (the same for everyone), random towns hang off the town where you heard of them
+  const BASE_LINK = [90, 120, 150];           // steps from one zone's base town to the next (tuning values)
+  const SIZES = [['hamlet', 50], ['village', 35], ['town', 15]];   // random towns (the user approved 50/35/15)
+  const RUMOR_DC = { road: 15, listen: 13, friend: 11, trusted: 11, guild: 0, wander: 0 };   // the route roll (Survival, WIS); trusted rolls with advantage
+  const LOST_MULT = 1.6;                      // a failed route roll: the longest way round
+  const MAP_PRICE = [150, 600, 2500, 8000];   // a guild map, by zone (tuning values)
+  const DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+  const NAME_A = ['Thorn', 'Kettle', 'Willow', 'Brack', 'Stone', 'Raven', 'Mill', 'Fern', 'Holly', 'Oak', 'Wolf', 'Salt', 'Grey', 'Briar', 'Copper', 'Elder', 'Marsh', 'Rime', 'Cinder', 'Black', 'Gold', 'Hearth', 'Barrow', 'Crow', 'Moss', 'Ember', 'Frost', 'Ash', 'Wren', 'Pike'];
+  const NAME_B = ['by', ' Cross', 'wick', 'hollow', 'ford', 'stead', 'moor', 'dale', ' End', 'well', 'gate', 'bridge', 'mere', 'fall', 'holt', 'ton', 'combe', ' Rest'];
+  const SIZE_HAS = { hamlet: 'an inn', village: 'an inn, a shop and a tavern', town: 'an inn, a shop, a tavern, a guild hall and a quest board', base: 'everything' };
   // what one step rolls (the user approved these odds); 'quest' only counts with a quest that can happen here, else quiet
   const ODDS = [['quiet', 32], ['event', 8], ['monster', 35], ['item', 6], ['chest', 5], ['npc', 5], ['quest', 6], ['party', 2], ['rare', 2.5], ['boss', 0.5]];   // party: companions, rescues, escorts
   const MIMIC_CHANCE = 0.12;                  // a chest that is a mimic (tuning value)
@@ -16,8 +26,8 @@
   const RARE_CR_UP = 2, RARE_REWARD = 2;
   const HINT_STEPS = 25, HINT_MULT = 3;       // gossip about a rare: rares 3x as likely for 25 steps
   const QUEST_ITEMS = {
-    slime: 'Ooze Gel', bat: 'Bat Wing', mushroom: 'Fungus Cap', snake: 'Snake Fang', wisp: 'Ember Mote', ghost: 'Ectoplasm',
-    skull: 'Charred Bone', eyeball: 'Eye Lens', goblin: 'Goblin Trinket', skeleton: 'Old Bone',
+    slime: 'Ooze Gel', bat: 'Bat Wing', mushroom: 'Fungus Cap', snake: 'Snake Fang', wisp: 'Wisp Mote', ghost: 'Ectoplasm',
+    skull: 'Charred Bone', eyeball: 'Eye Lens', goblin: 'Goblin Trinket', skeleton: 'Old Bone', bullywug: 'Bullywug Charm',
   };
   const COLLECT_CHANCE = 0.4;
   // events: the hero tries a d20 check on the spot. save: a saving throw (adds proficiency if the class has it), else a plain check
@@ -43,13 +53,14 @@
 
   // ---------- narration: simple lines for now ----------
   const QUIET = [
-    ['Ash drifts over the grass like grey snow.', 'A crow watches you from a burnt fence post.', 'The wind smells of smoke and wet earth.', 'You pass an empty farmhouse, its door swinging.', 'Wildflowers push up through the ash.', 'A far-off bell rings, then stops.'],
-    ['Charred trees creak overhead.', 'Embers glow in a hollow log.', 'Somewhere, goblins are singing badly.', 'Smoke curls between the trunks.', 'A fox darts across the path, singed tail and all.', 'The leaves here are red even in spring.'],
-    ['Bones crunch under your boots.', 'Candles burn in a niche no one tends.', 'Whispers echo down the hall, then fall silent.', 'Cold air seeps from a cracked tomb.', 'Names are carved on every wall, most worn away.', 'Something skitters in the dark ahead.'],
-    ['The rock is warm under your hand.', 'Lava hisses in a crack beside the path.', 'The mountain rumbles, deep and slow.', 'Ash rains up instead of down here.', 'The air shimmers with heat.', 'A dwarf-made stair climbs into the smoke.'],
+    ['Fireflies drift over the hedgerows.', 'A crow watches you from a fence post.', 'The wind smells of cut hay and wet earth.', 'You pass an empty farmhouse, its door swinging.', 'A fine grey ash lies on the leaves, though nothing burns.', 'A far-off bell rings, then stops.'],
+    ['Mist hangs low over black water.', 'Something big slides off a log and under the surface.', 'Reeds whisper though there is no wind.', 'Frogs croak, then all fall silent at once.', 'Your boots sink to the ankle with every step.', 'A pale light bobs far out on the marsh.'],
+    ['Snow squeaks under your boots.', 'Your breath hangs in the air.', 'Green light ripples across the night sky.', 'A frozen hand reaches out of a drift. It does not move. Yet.', 'Wind howls between the peaks.', 'Icicles hang from a ruined watchtower.'],
+    ['The black glass is warm under your hand.', 'Lava hisses in a crack beside the path.', 'A star streaks across the red sky.', 'The ground hums, deep and slow.', 'The air shimmers with heat.', 'A dwarf-made stair climbs into the smoke.'],
   ];
   const FIGHT_LINES = ['{m} bars the way!', '{m} leaps from cover!', 'You stumble onto {m}.', '{m} snarls and charges.', 'Something moves: {m}!'];
-  const GOSSIP = ['An old woman says the ash fell heaviest the night the stones cracked.', 'A tinker swears the dead walked past his cart last week.', 'A guard grumbles about goblins stealing his boots.', 'A child asks if you have seen a dragon. You have not. Yet.'];
+  const GOSSIP = ['An old woman says the ash fell heaviest the night the stones cracked.', 'A tinker swears the dead walked past his cart last week.', 'A guard grumbles about goblins stealing his boots.', 'A child asks if you have seen a dragon. You have not. Yet.', 'A fisher says the fen lights lead people in and never out.', 'A trapper swears the snow up north is falling upward.'];
+  const HEARD = { road: 'A traveller on the road tells you', listen: 'Listening in, you hear', friend: 'Your friend tells you', trusted: 'Your friend draws you a map', guild: 'The guild sells you a map', wander: 'You find a trail' };
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
   const fill = (t, m) => t.replace('{m}', m);
 
@@ -65,7 +76,8 @@
     const esc = api.esc, fmt = api.fmt, ZONES = api.ZONES;
     const zoneTop = (z) => z * STAGES_PER_ZONE + STAGES_PER_ZONE;
     const zoneStage = (z) => z * STAGES_PER_ZONE + 1 + Math.floor(Math.random() * STAGES_PER_ZONE);
-    const allowed = (z) => S().level >= TOWN_LEVEL[z];
+    // a zone opens at its level once the campaign act before it is done; zones an old save had reached stay open
+    const allowed = (z) => z === 0 || (web().legacy || []).indexOf(z) >= 0 || (S().level >= ZONE_LEVEL[z] && !!(api.actDone && api.actDone(z - 1)));
     const groupOf = (type) => { for (const g in api.VERSIONS) if (api.VERSIONS[g].indexOf(type) >= 0) return g; return type; };
     const boosted = (k) => !!(S().boosts && S().boosts[k] > Date.now());
     const potionKey = (z) => (z >= 2 ? 'greater' : 'healing');
@@ -79,15 +91,83 @@
       s.tokens = s.tokens || 0;
       delete s.world;
       if (!s.travel) {
-        // older saves: you have reached every town your stage and level allow; you start in the furthest
+        // older saves: you have reached every town your stage allows; you start in the furthest
         const reached = [0];
         const zMax = Math.floor(((s.maxStage || 1) - 1) / STAGES_PER_ZONE);
-        for (let z = 1; z < 4; z++) if (z <= zMax && allowed(z)) reached.push(z);
+        for (let z = 1; z < 4; z++) if (z <= zMax && s.level >= [1, 5, 9, 13][z]) reached.push(z);
         s.travel = { at: reached[reached.length - 1], from: null, to: null, step: 0, len: 0, towns: reached, log: [], hint: 0, offer: null, help: null, hold: null };
-        say('You stand in the town of ' + ZONES[s.travel.at].name + '. Pick a road on the Map.', 'h');
       }
+      web();
       places();
       daily();
+    }
+    // ---------- the town web ----------
+    // s.web.towns[id] = { id, name, z, size (hamlet, village, town, base), parent, dist (steps to the parent), dir, seen, src, fav }
+    function web() {
+      const s = S();
+      if (s.web) return s.web;
+      const t = s.travel, old = (t && t.towns) || [0], oldSave = !!(s.places && Object.keys(s.places.towns || {}).length);
+      const w = s.web = { towns: {}, n: 0, legacy: old.filter((z) => z > 0), mapDay: '' };
+      for (let z = 0; z < 4; z++) w.towns['b' + z] = { id: 'b' + z, name: ZONES[z].town, z, size: 'base', parent: z ? 'b' + (z - 1) : null, dist: z ? BASE_LINK[z - 1] : 0, seen: old.indexOf(z) >= 0, fav: false };
+      // the old four towns become the four base towns
+      if (t) {
+        t.town = t.at != null ? 'b' + t.at : null;
+        t.fromTown = t.from != null ? 'b' + t.from : null; t.toTown = t.to != null ? 'b' + t.to : null;
+        if (t.at == null && t.wander && old.indexOf(t.to) < 0) w.towns['b' + t.to].seen = false;
+        delete t.towns;
+        if (s.places) {
+          const pt = {}; for (const z in s.places.towns) pt['b' + z] = s.places.towns[z]; s.places.towns = pt;
+          const pr = {}; for (const k in s.places.roads) { const r = s.places.roads[k]; const a = 'b' + r.a, b = 'b' + r.b; pr[a + '-' + b] = Object.assign({}, r, { a, b }); } s.places.roads = pr;
+        }
+      }
+      if (t && t.town == null && t.toTown == null) t.town = 'b0';
+      if (t && t.at == null && t.town == null && !t.toTown) { t.at = 0; t.town = 'b0'; }
+      if (oldSave) say('The four lands have new names now, and towns you hear about join your map as you travel.', 'h');
+      if (oldSave && s.quests) { s.quests.day = ''; s.tshop = null; }   // a new board, with the new names
+      return w;
+    }
+    const W = () => web().towns;
+    const here = () => { const t = T(); return W()[t.town || t.toTown || 'b0']; };
+    const townById = (id) => W()[id];
+    const sizeName = (d) => (d.size === 'base' ? 'base town' : d.size);
+    const has = (d, what) => d.size === 'base' || d.size === 'town' || (d.size === 'village' && (what === 'tavern' || what === 'shop'));
+    function newName() {
+      const used = {}; for (const k in W()) used[W()[k].name] = 1;
+      for (let i = 0; i < 40; i++) { const n = pick(NAME_A) + pick(NAME_B); if (!used[n]) return n; }
+      return pick(NAME_A) + pick(NAME_B) + ' ' + (web().n + 1);
+    }
+    function rollSize() { let r = Math.random() * 100; for (const [k, w] of SIZES) { if ((r -= w) < 0) return k; } return 'hamlet'; }
+    // you hear of a town: it hangs off the town you are in (or the one you left)
+    function hear(src, quiet) {
+      const t = T(), w = web(), pid = t.town || t.fromTown || 'b0', par = W()[pid];
+      const id = 't' + (++w.n), d = { id, name: newName(), z: par.z, size: rollSize(), parent: pid, dist: 5 * rint(8, 30), dir: pick(DIRS), seen: false, src, fav: false, heard: Date.now() };
+      w.towns[id] = d;
+      if (!quiet) { say(HEARD[src] + ' of ' + d.name + ', a ' + d.size + ' ' + d.dist + ' steps to the ' + d.dir + ' of ' + par.name + '.', 'n', 'npc'); api.toast('🗺 Heard of ' + esc(d.name)); }
+      api.dirty();
+      return d;
+    }
+    function buyMap() {
+      const s = S(), w = web(), z = here().z, price = MAP_PRICE[z];
+      if (T().at == null || w.mapDay === today() || s.gold < price) return;
+      s.gold -= price; w.mapDay = today();
+      hear('guild'); api.save();
+    }
+    const mapInfo = () => ({ price: MAP_PRICE[here().z], sold: web().mapDay === today() });
+    // the walking distance between two towns over the web, through towns you know
+    function route(from, to) {
+      const T0 = W(), ok = (k) => k === to || k === from || T0[k].seen || (T0[k].size === 'base' && allowed(T0[k].z));
+      const nb = {};
+      for (const k in T0) { const d = T0[k]; if (!d.parent || !ok(k) || !ok(d.parent)) continue; (nb[k] = nb[k] || []).push([d.parent, d.dist]); (nb[d.parent] = nb[d.parent] || []).push([k, d.dist]); }
+      const dist = { [from]: 0 }, prev = {}, done = {};
+      for (;;) {
+        let u = null; for (const k in dist) if (!done[k] && (u === null || dist[k] < dist[u])) u = k;
+        if (u === null) return null;
+        if (u === to) break;
+        done[u] = 1;
+        for (const [v, w] of nb[u] || []) if (dist[v] === undefined || dist[u] + w < dist[v]) { dist[v] = dist[u] + w; prev[v] = u; }
+      }
+      const path = [to]; while (path[0] !== from) path.unshift(prev[path[0]]);
+      return { dist: dist[to], path };
     }
     const T = () => S().travel;
     // places found: towns, roads walked, landmarks (where events happened) and lairs (where rares and bosses waited)
@@ -95,7 +175,7 @@
       const s = S();
       if (!s.places) {
         s.places = { towns: {}, roads: {}, marks: {}, lairs: {} };
-        for (const z of (s.travel ? s.travel.towns : [])) s.places.towns[z] = { first: null, visits: 0 };   // known before places were kept
+        for (const k in W()) if (W()[k].seen) s.places.towns[k] = { first: null, visits: 0 };   // known before places were kept
       }
       return s.places;
     }
@@ -113,38 +193,47 @@
     function area() { const t = T(); if (t.at != null) return t.at; return t.step < t.len / 2 ? t.from : t.to; }
 
     // ---------- roads ----------
-    function roadLength(a, b) {
-      const band = [[25, 80], [50, 100], [100, 150], [150, 200]][Math.abs(a - b)];
-      return rint(band[0], band[1]);
-    }
     // a town you have been to: you know the route, so the road takes half the steps (never under 25)
     const KNOWN_MIN = 25;
-    const knows = (z) => T().towns.indexOf(z) >= 0;
     const known = (len) => Math.min(len, Math.max(KNOWN_MIN, Math.round(len / 2)));
-    function setOut(to, len, line, wander) {
-      const t = T();
-      t.from = t.at; t.to = to; t.at = null; t.step = 0; t.len = len; t.offer = null; t.wander = !!wander;
+    function setOut(toId, len, line, wander) {
+      const t = T(), d = W()[toId];
+      t.from = t.at; t.fromTown = t.town; t.to = d.z; t.toTown = toId; t.at = null; t.town = null; t.step = 0; t.len = len; t.offer = null; t.wander = !!wander;
       say(line, 'h');
       api.onRoad(); api.save();
     }
-    function travelTo(z) {
-      const t = T(); if (t.at == null || !allowed(z) || api.restInfo()) return;
-      const k = knows(z), len = k ? known(roadLength(t.at, z)) : roadLength(t.at, z);
-      setOut(z, len, 'You set out from ' + ZONES[t.at].name + ' for ' + ZONES[z].name + (k ? ', by a route you know (' + len + ' steps).' : '.'));
+    // what a trip to a town would take: { len, roll } (roll: the rumor's route roll, for a town you have only heard of)
+    function tripTo(id) {
+      const t = T(), d = W()[id]; if (t.town == null || !d || id === t.town) return null;
+      const r = route(t.town, id); if (!r) return null;
+      const via = r.path.length > 2 ? W()[r.path[r.path.length - 2]].name : null;
+      if (d.seen) return { len: known(r.dist), via, kind: 'known' };
+      if (d.size === 'base' || !d.src || RUMOR_DC[d.src] === 0) return { len: r.dist, via, kind: 'first' };
+      return { len: r.dist, lost: Math.round(r.dist * LOST_MULT), via, kind: 'rumor', dc: RUMOR_DC[d.src], adv: d.src === 'trusted' };
+    }
+    function travelTo(id) {
+      const t = T(), d = W()[id]; if (t.at == null || !d || !allowed(d.z) || api.restInfo()) return;
+      const tr = tripTo(id); if (!tr) return;
+      const from = here().name, via = tr.via ? ', by way of ' + tr.via : '';
+      if (tr.kind === 'known') return setOut(id, tr.len, 'You set out from ' + from + ' for ' + d.name + ', by a route you know (' + tr.len + ' steps)' + via + '.');
+      if (tr.kind === 'first') return setOut(id, tr.len, 'You set out from ' + from + ' for ' + d.name + ', a first trip (' + tr.len + ' steps)' + via + '.');
+      // a town you have only heard of: Survival (WIS) to follow the directions
+      const st = stats(), bonus = st.mods.wis, r = R.d20(tr.adv ? 1 : (st.checkAdv || 0), st.traits.lucky), total = r.natural + bonus, ok = total >= tr.dc;
+      const roll = 'Survival (WIS)' + (tr.adv ? ' with advantage' : '') + ': d20 ' + r.natural + (bonus >= 0 ? ' +' : ' ') + bonus + ' = ' + total + ' vs DC ' + tr.dc + '.';
+      setOut(id, ok ? tr.len : tr.lost, 'You set out from ' + from + ' for ' + d.name + '. ' + roll + (ok ? ' You follow the directions well (' + tr.len + ' steps).' : ' You lose the way and take the long road round (' + tr.lost + ' steps).'));
     }
     // no destination in mind: a Survival (WIS) check decides whether you find somewhere new
     const WANDER_DC = 12;
     function wander() {
       const t = T(); if (t.at == null || api.restInfo()) return;
       const st = stats(), bonus = st.mods.wis, r = R.d20(st.checkAdv || 0, st.traits.lucky), total = r.natural + bonus;
-      const fresh = [0, 1, 2, 3].filter((z) => allowed(z) && t.towns.indexOf(z) < 0);
       const roll = 'Survival (WIS): d20 ' + r.natural + (bonus >= 0 ? ' +' : ' ') + bonus + ' = ' + total + ' vs DC ' + WANDER_DC + '.';
-      let to, line;
-      if (total >= WANDER_DC && fresh.length) { to = pick(fresh); line = roll + ' You find a trail no map shows. It leads somewhere new.'; }
-      else if (total >= WANDER_DC) { to = pick(t.towns); line = roll + ' You know where your feet are taking you: ' + ZONES[to].name + ', by a route you know.'; }
-      else { to = pick(t.towns); line = roll + ' You lose your bearings and wander.'; }
-      const len = rint(25, 200);
-      setOut(to, total >= WANDER_DC && knows(to) ? known(len) : len, line, true);   // lost: the full way round
+      if (total >= WANDER_DC) {
+        const d = hear('wander', true);
+        return setOut(d.id, d.dist, roll + ' You find a trail no map shows. It leads somewhere new.', true);
+      }
+      const z = here().z, back = Object.keys(W()).filter((k) => W()[k].seen && W()[k].z === z);
+      setOut(pick(back), rint(25, 200), roll + ' You lose your bearings and wander.', true);
     }
 
     // ---------- one step ----------
@@ -174,7 +263,9 @@
       if (kind === 'boss') { const m = api.makeBoss(z); say(m.name + ' blocks the road!', 'r'); return holdFor(m, 'boss'); }
       return null;
     }
-    function randomType(z) { let ty = pick(ZONES[z].enemies); if (api.VERSIONS[ty]) ty = pick(api.VERSIONS[ty]); return ty; }
+    function randomType(z) { return pick(ZONES[z].enemies); }
+    // a monster of a group that lives in zone z (the group's own type if none of its versions does)
+    function spawnOf(group, z) { const vs = (api.VERSIONS[group] || [group]).filter((v) => ZONES[z].enemies.indexOf(v) >= 0); return vs.length ? pick(vs) : group; }
     function makeRare(z) {
       const m = api.makeMonster(z >= 1 ? pick(RARE_KINDS) : randomType(z), z, zoneTop(z), { crUp: RARE_CR_UP, reward: RARE_REWARD });
       m.rare = true; m.name = 'Rare ' + m.name;
@@ -185,18 +276,18 @@
       if (api.noteBeast) api.noteBeast(m);
       const lr = places().lairs, l = lr[m.name] || (lr[m.name] = { z: area(), kind, met: 0, beaten: 0, first: Date.now() }); l.met++; T().hold = { m, kind }; api.save(); return { hold: m, kind }; }
     function arrive(sim) {
-      const t = T(), z = t.to, from = t.from, len = t.len, p = places();
-      const tw = p.towns[z] || (p.towns[z] = { first: Date.now(), visits: 0 }); tw.visits++;
+      const t = T(), id = t.toTown, d = W()[id], z = d.z, from = t.fromTown, len = t.len, p = places();
+      const tw = p.towns[id] || (p.towns[id] = { first: Date.now(), visits: 0 }); tw.visits++;
       if (from != null) {
-        const key = Math.min(from, z) + '-' + Math.max(from, z);
-        const rd = p.roads[key] || (p.roads[key] = { a: Math.min(from, z), b: Math.max(from, z), walked: 0, min: len, max: len });
+        const [a, b] = [from, id].sort(), key = a + '-' + b;
+        const rd = p.roads[key] || (p.roads[key] = { a, b, walked: 0, min: len, max: len });
         rd.walked++; rd.min = Math.min(rd.min, len); rd.max = Math.max(rd.max, len);
       }
-      t.at = z; t.from = null; t.to = null; t.step = 0; t.len = 0; t.offer = null; t.wander = false;
-      const isNew = t.towns.indexOf(z) < 0;
-      if (isNew) t.towns.push(z);
-      say('You reach ' + (isNew ? 'a new town: ' : 'the town of ') + ZONES[z].name + '.', 'h');
-      api.onTown(z, isNew, sim);
+      t.at = z; t.town = id; t.from = null; t.to = null; t.fromTown = null; t.toTown = null; t.step = 0; t.len = 0; t.offer = null; t.wander = false;
+      const isNew = !d.seen;
+      d.seen = true;
+      say('You reach ' + (isNew ? 'a new ' + sizeName(d) + ': ' : '') + d.name + (isNew ? ' (' + SIZE_HAS[d.size] + ').' : '.'), 'h');
+      api.onTown(z, isNew, sim, id);
       return { arrived: true };
     }
 
@@ -226,6 +317,7 @@
         }
       }
       if (!sim) { say(line, cls); sfx('dice'); setTimeout(() => sfx(cls === 'g' ? 'coin' : ev.lose === 'hurt' ? 'hurt' : 'deny'), 350); }
+      if (api.onEvent) api.onEvent(z, cls === 'g', sim);
       return null;
     }
 
@@ -268,7 +360,8 @@
     // ---------- NPCs: a trader, someone who needs help, gossip, a healer ----------
     function npc(z, sim) {
       const s = S(), t = T(), st = stats();
-      let kind = pick(['trade', 'help', 'gossip', 'heal']);
+      let kind = pick(['trade', 'help', 'gossip', 'heal', 'rumor']);
+      if (kind === 'rumor') { hear('road', !!sim); return null; }
       if (!sim) sfx('npc');
       if (kind === 'help' && t.help) kind = 'gossip';
       if (sim && kind === 'trade') kind = 'gossip';      // nobody to haggle with while you're away
@@ -306,15 +399,15 @@
     }
     // ---------- something for one of your quests ----------
     function questHere(z) {
-      const q = S().quests.log.filter((x) => !x.done && !x.claimed && (x.kind !== 'boss' || x.target === z));
+      const q = S().quests.log.filter((x) => !x.done && !x.claimed && (x.kind !== 'boss' || x.target === z) && (!x.story || x.z === z));
       return q.length ? pick(q) : null;
     }
     function questStep(q, z, sim) {
-      if (q.kind === 'hunt') { const m = api.makeMonster(q.target, z, zoneStage(z)); if (!sim) say('Tracks in the mud: the ' + api.BOOK_NAMES[q.target] + ' you are hunting. ' + m.name + '!', 'm'); return { fight: m }; }
+      if (q.story && api.storyStep) { const r = api.storyStep(q, z, sim); if (r !== undefined) return r; }
+      if (q.kind === 'hunt') { const m = api.makeMonster(q.group ? spawnOf(q.target, z) : q.target, z, zoneStage(z)); if (!sim) say('Tracks in the mud: the ' + api.BOOK_NAMES[q.target] + ' you are hunting. ' + m.name + '!', 'm'); return { fight: m }; }
       if (q.kind === 'collect') {
         if (Math.random() < 0.5) { q.have++; if (!sim) say('You find a ' + QUEST_ITEMS[q.target] + ' lying in the grass (' + Math.min(q.have, q.need) + '/' + q.need + ').', 'g', 'loot'); checkDone(q, sim); return null; }
-        let ty = q.target; if (api.VERSIONS[ty]) ty = pick(api.VERSIONS[ty]);
-        const m = api.makeMonster(ty, z, zoneStage(z)); if (!sim) say('You spot ' + m.name + ', just what your quest needs.', 'm'); return { fight: m };
+        const m = api.makeMonster(spawnOf(q.target, z), z, zoneStage(z)); if (!sim) say('You spot ' + m.name + ', just what your quest needs.', 'm'); return { fight: m };
       }
       const m = api.makeBoss(z); say('You find the lair you were sent for. ' + m.name + ' wakes!', 'r'); return holdFor(m, 'boss');
     }
@@ -331,7 +424,7 @@
       const q = S().quests, d = today();
       if (q.day === d) return false;
       q.day = d;
-      q.log = q.log.filter((x) => x.personal || x.guild || (x.done && !x.claimed));   // personal (tavern) quests stay until done
+      q.log = q.log.filter((x) => x.personal || x.guild || x.story || (x.done && !x.claimed));   // personal (tavern) quests stay until done
       q.board = makeBoard(d);
       return true;
     }
@@ -346,16 +439,17 @@
     }
     function makeQuest(kind, z, bonus, rnd, n, d) {
       const zone = ZONES[z], id = d + ':' + n;
-      const group = zone.enemies[Math.floor(rnd() * zone.enemies.length)];
+      const ty = zone.enemies[Math.floor(rnd() * zone.enemies.length)];
+      const groups = zone.enemies.map(groupOf).filter((g) => QUEST_ITEMS[g]), group = groups[Math.floor(rnd() * groups.length)];
       const ref = R.makeMonster(R.stageCrIndex(zoneTop(z)), {});
       let q;
       if (kind === 'hunt') {
-        const vs = api.VERSIONS[group] || [group], v = vs[Math.floor(rnd() * vs.length)];
+        const v = ty;
         const need = bonus ? 8 + Math.floor(rnd() * 3) : 3 + Math.floor(rnd() * 3);
         q = { kind, target: v, need, title: 'Hunt: ' + api.BOOK_NAMES[v], text: 'Slay ' + need + ' × ' + api.BOOK_NAMES[v] + ' (they roam ' + zone.name + ').', mult: need * 1.5 };
       } else if (kind === 'collect') {
         const need = 4 + Math.floor(rnd() * 3);
-        q = { kind, target: group, need, title: 'Collect: ' + QUEST_ITEMS[group], text: 'Bring ' + need + ' × ' + QUEST_ITEMS[group] + '. Found on the road, or dropped by any ' + api.BOOK_NAMES[(api.VERSIONS[group] || [group])[0]] + '-kind (' + Math.round(COLLECT_CHANCE * 100) + '%).', mult: need * 2 };
+        q = { kind, target: group, need, title: 'Collect: ' + QUEST_ITEMS[group], text: 'Bring ' + need + ' × ' + QUEST_ITEMS[group] + '. Found on the road, or dropped by any ' + api.BOOK_NAMES[spawnOf(group, z)] + '-kind (' + Math.round(COLLECT_CHANCE * 100) + '%).', mult: need * 2 };
       } else {
         q = { kind, target: z, need: 1, title: 'Defeat ' + zone.bossName, text: 'Find and beat the boss of ' + zone.name + ' on its roads.', mult: 8 };
       }
@@ -386,7 +480,12 @@
       api.modal('<h3>Quest complete</h3><p><b>' + esc(q.title) + '</b></p><p>' + parts.join('<br>') + '</p>', [{ text: 'OK', primary: true }]);
       api.dirty(); api.save();
     }
-    function checkDone(q, sim) { if (q.have >= q.need && !q.done) { q.done = true; if (!sim) { api.toast('✔ Quest done: ' + esc(q.title) + ' (claim it in Quests)'); sfx('quest'); } } }
+    function checkDone(q, sim) {
+      if (q.have >= q.need && !q.done) {
+        q.done = true;
+        if (!sim && !q.side) { api.toast('✔ Quest done: ' + esc(q.title) + (q.story ? ' (go back to ' + esc(q.giver) + ')' : ' (claim it in Quests)')); sfx('quest'); }
+      }
+    }
     // a monster died (idle fight, hand fight, offline)
     function onKill(m, sim) {
       const s = S(); if (!s || !s.quests) return;
@@ -394,9 +493,10 @@
       const group = groupOf(m.type), z = area();
       for (const q of s.quests.log) {
         if (q.done || q.claimed) continue;
-        if (q.kind === 'hunt' && m.type === q.target) q.have++;
+        if (q.kind === 'hunt' && (m.type === q.target || (q.group && group === q.target))) q.have++;
         else if (q.kind === 'collect' && group === q.target && Math.random() < COLLECT_CHANCE) { q.have++; if (!sim) api.toast('+1 ' + QUEST_ITEMS[q.target] + ' (' + Math.min(q.have, q.need) + '/' + q.need + ')'); }
-        else if (q.kind === 'boss' && m.boss && q.target === z) q.have++;
+        else if (q.kind === 'boss' && m.boss && !m.storyKey && q.target === z) q.have++;
+        else if (q.kind === 'sboss' && m.storyKey === q.target) q.have++;
         checkDone(q, sim);
       }
       const h = T().help;
@@ -404,6 +504,7 @@
         h.have++;
         if (h.have >= h.need) { api.gainGold(h.gold); api.gainXp(h.xp); if (!sim) say('The road is clear. The farmer pays you ' + fmt(h.gold) + ' gold (+' + fmt(h.xp) + ' XP).', 'g', 'npc'); T().help = null; }
       }
+      if (api.storyKill) api.storyKill(m, sim);
       api.dirty();
     }
 
@@ -460,20 +561,56 @@
       if (r.gear) rw.push(q.bonus ? 'rare+ gear' : 'gear'); if (r.potions) rw.push(r.potions + ' potion' + (r.potions > 1 ? 's' : ''));
       let act;
       if (board) act = q.accepted ? '<span class="muted">accepted</span>' : '<button class="btn small" data-accept="' + esc(q.id) + '">Accept</button>';
+      else if (q.story) act = '<span class="muted">' + (q.done ? '📜 return to ' + esc(q.giver) : Math.min(q.have, q.need) + ' / ' + q.need) + '</span>';
       else act = q.done ? '<button class="btn small primary" data-claim="' + esc(q.id) + '">Claim</button>' : '<span class="muted">' + Math.min(q.have, q.need) + ' / ' + q.need + '</span>';
       return '<div class="quest' + (q.bonus ? ' bonus' : '') + (q.done ? ' done' : '') + '"><div class="qt"><b>' + (q.bonus ? '★ ' : '') + esc(q.title) + '</b> <span class="muted">' + esc(ZONES[q.z].name) + '</span></div>' +
         '<div class="qd">' + esc(q.text) + '</div>' + (!board ? '<div class="bar qbar"><i style="width:' + Math.min(100, q.have / q.need * 100) + '%"></i></div>' : '') +
         '<div class="qr"><span class="muted">Reward: ' + rw.join(' · ') + '</span>' + act + '</div></div>';
     }
-    const roadRange = (a, b) => (knows(b) ? ['25–40', '25–50', '50–75', '75–100'] : ['25–80', '50–100', '100–150', '150–200'])[Math.abs(a - b)] + ' steps' + (knows(b) ? ' · known route' : '');
+    // one town on the map: a travel button and a favourite star
+    function townBtn(d, rest) {
+      const t = T(), cur = d.id === t.town, open = allowed(d.z), tr = cur ? null : tripTo(d.id), par = d.parent && W()[d.parent];
+      const via = tr && tr.via ? ' · via ' + esc(tr.via) : '';
+      let sub;
+      if (cur) sub = '📍 you are here';
+      else if (!open) sub = 'its zone is closed';
+      else if (!tr) sub = 'no known way there yet';
+      else if (tr.kind === 'known') sub = tr.len + ' steps · known route' + via;
+      else if (tr.kind === 'first') sub = tr.len + ' steps · first trip' + via;
+      else sub = (par && !d.seen ? d.dir + ' of ' + esc(par.name) + ' · ' : '') + tr.len + ' steps, ' + tr.lost + ' if lost · Survival DC ' + tr.dc + (tr.adv ? ' with advantage' : '') + via;
+      return '<div class="townrow"><button class="btn' + (!d.seen && open && tr ? ' primary' : '') + '" data-go="' + d.id + '"' + (cur || rest || !open || !tr ? ' disabled' : '') + '>' + esc(d.name) + ' <span class="muted">· ' + sizeName(d) + '</span><small>' + sub + '</small></button>' +
+        (d.seen ? '<button class="btn small favbtn" data-fav="' + d.id + '" title="Favourite">' + (d.fav ? '★' : '☆') + '</button>' : '') + '</div>';
+    }
+    const byName = (a, b) => ((b.size === 'base') - (a.size === 'base')) || a.name.localeCompare(b.name);
+    const zoneOpen = { };
+    function townsHtml(rest) {
+      const all = Object.values(W()), seen = all.filter((d) => d.seen), cz = here().z;
+      let h = '';
+      const favs = seen.filter((d) => d.fav).sort(byName);
+      if (favs.length) h += '<h4>⭐ Favourites</h4><div class="towns">' + favs.map((d) => townBtn(d, rest)).join('') + '</div>';
+      h += '<h4>Saved towns</h4>';
+      for (let z = 0; z < 4; z++) {
+        const list = seen.filter((d) => d.z === z).sort(byName); if (!list.length) continue;
+        const open = zoneOpen[z] !== undefined ? zoneOpen[z] : z === cz;
+        h += '<details class="places" data-zsec="' + z + '"' + (open ? ' open' : '') + '><summary>' + esc(ZONES[z].name) + ' (' + list.length + ')</summary><div class="towns">' + list.map((d) => townBtn(d, rest)).join('') + '</div></details>';
+      }
+      const heard = all.filter((d) => !d.seen && allowed(d.z)).sort((a, b) => (b.size === 'base') - (a.size === 'base') || (b.heard || 0) - (a.heard || 0));
+      h += '<h4>Heard of</h4><div class="towns">' + heard.map((d) => townBtn(d, rest)).join('');
+      h += '<div class="townrow"><button class="btn" data-wander' + (rest ? ' disabled' : '') + '>Wander<small>Survival DC ' + WANDER_DC + ': find a new town, or wander lost</small></button></div></div>';
+      if (!heard.length) h += '<p class="muted">Hear of new towns from travellers on the road, by listening in at a tavern, from tavern friends, or from a guild map.</p>';
+      const next = [1, 2, 3].find((z) => !allowed(z));
+      if (next) h += '<p class="muted">🔒 Next zone: <b>' + esc(ZONES[next].name) + '</b>, opens at level ' + ZONE_LEVEL[next] + (api.actName ? ' once ' + esc(api.actName(next - 1)) + ' is done' : '') + (S().level >= ZONE_LEVEL[next] ? '' : ' (you are level ' + S().level + ')') + '.</p>';
+      return h;
+    }
     function panelMap() {
       const s = S(), t = T(), rest = api.restInfo();
       let h = '';
+      const hd = here();
       if (t.at != null) {
-        h += '<div class="where"><b>Town of ' + esc(ZONES[t.at].name) + '</b><span class="muted">monsters near here: stage ' + (t.at * STAGES_PER_ZONE + 1) + '–' + zoneTop(t.at) + ' strength</span></div>';
+        h += '<div class="where"><b>' + esc(hd.name) + '</b><span class="muted">' + sizeName(hd) + ' in ' + esc(ZONES[t.at].name) + ' · monsters: stage ' + (t.at * STAGES_PER_ZONE + 1) + '–' + zoneTop(t.at) + ' strength</span></div>';
       } else {
-        const dest = t.wander && t.towns.indexOf(t.to) < 0 ? '???' : esc(ZONES[t.to].name);
-        h += '<div class="where"><b>' + esc(ZONES[t.from].name) + ' → ' + dest + '</b><span class="muted">now in ' + esc(ZONES[area()].name) + '</span></div>';
+        const dest = t.wander && !hd.seen ? '???' : esc(hd.name);
+        h += '<div class="where"><b>' + esc(W()[t.fromTown] ? W()[t.fromTown].name : '?') + ' → ' + dest + '</b><span class="muted">now in ' + esc(ZONES[area()].name) + '</span></div>';
         h += '<div class="bar road"><i style="width:' + (t.step / t.len * 100) + '%"></i><span>step ' + t.step + ' / ' + t.len + '</span></div>';
       }
       if (rest) {
@@ -487,28 +624,20 @@
       if (t.help) h += '<div class="quest"><b>Farmer\'s request:</b> kill the next ' + t.help.need + ' monsters (' + t.help.have + '/' + t.help.need + ')</div>';
       const btns = [];
       if (t.at != null) {
-        btns.push('<button class="btn primary" data-hall>🏛 Guild Hall<small>contracts, hirelings, monster parts</small></button>');
-        btns.push('<button class="btn primary" data-tavern>🍺 ' + esc(api.tavernName(t.at)) + '<small>the tavern: people, drinks, dice</small></button>');
+        const sb = api.storyButton ? api.storyButton() : ''; if (sb) btns.push(sb);
+        if (has(hd, 'hall')) btns.push('<button class="btn primary" data-hall>🏛 Guild Hall<small>contracts, hirelings, maps, parts</small></button>');
+        if (has(hd, 'tavern')) btns.push('<button class="btn primary" data-tavern>🍺 ' + esc(api.tavernName()) + '<small>the tavern: people, drinks, dice</small></button>');
         if (!rest) btns.push('<button class="btn" data-camp>Rest at the inn<small>long rest, ' + api.innMinutes() + ' min</small></button>');
-        btns.push('<button class="btn" data-shop>Shop<small>potions and gear</small></button>');
+        if (has(hd, 'shop')) btns.push('<button class="btn" data-shop>Shop<small>potions and gear</small></button>');
       } else if (!rest && !t.hold) btns.push('<button class="btn" data-camp>Make camp<small>long rest, 16 min</small></button>');
       if (rest) btns.push('<button class="btn" data-breakcamp>' + (rest.kind === 'short' ? 'Stop resting' : t.at != null ? 'Leave the inn' : 'Break camp') + '<small>now, without the rest</small></button>');
       h += '<div class="mapbtns">' + btns.join('') + '</div>';
       if (t.at != null) {
-        // saved towns: every town you have reached (known routes, half the steps); new towns: the rest
-        h += '<h4>Saved towns</h4><div class="mapbtns">';
-        for (const z of [0, 1, 2, 3].filter(knows)) {
-          if (z === t.at) h += '<button class="btn" disabled>' + esc(ZONES[z].name) + '<small>📍 you are here</small></button>';
-          else h += '<button class="btn" data-go="' + z + '"' + (rest || !allowed(z) ? ' disabled' : '') + '>' + esc(ZONES[z].name) + '<small>' + (allowed(z) ? roadRange(t.at, z) : 'level ' + TOWN_LEVEL[z]) + '</small></button>';
-        }
-        h += '</div>';
-        const unfound = [0, 1, 2, 3].filter((z) => !knows(z)), fresh = unfound.some(allowed);
-        h += '<h4>New towns</h4><div class="mapbtns">';
-        for (const z of unfound) h += '<button class="btn' + (allowed(z) ? ' primary' : '') + '" data-go="' + z + '"' + (rest || !allowed(z) ? ' disabled' : '') + '>' + esc(ZONES[z].name) + '<small>' + (allowed(z) ? roadRange(t.at, z) + ' · first trip' : '🔒 level ' + TOWN_LEVEL[z]) + '</small></button>';
-        h += '<button class="btn" data-wander' + (rest ? ' disabled' : '') + '>Wander<small>Survival DC ' + WANDER_DC + (fresh ? ', may find a new town' : ', 25–200 steps') + '</small></button></div>';
-        if (!unfound.length) h += '<p class="muted">You have found every town.</p>';
-        h += '<div class="board"><h4>Quest Board · ' + esc(s.quests.day) + '</h4>' + s.quests.board.map((q) => questCard(q, true)).join('') + '</div>';
-        h += tokenShopHtml();
+        h += townsHtml(rest);
+        if (has(hd, 'board')) {
+          h += '<div class="board"><h4>Quest Board · ' + esc(s.quests.day) + '</h4>' + s.quests.board.map((q) => questCard(q, true)).join('') + '</div>';
+          h += tokenShopHtml();
+        } else h += '<p class="muted">A ' + hd.size + ' has no quest board or token shop. Towns and base towns do.</p>';
       }
       h += journalHtml();
       return h;
@@ -531,8 +660,9 @@
       const sec = (title, rows) => '<details class="places" data-sec="' + title + '"' + (placesOpen[title] ? ' open' : '') + '><summary>' + title + ' (' + rows.length + ')</summary>' +
         (rows.length ? rows.join('') : '<p class="muted">None yet.</p>') + '</details>';
       const row = (a, b) => '<div class="row"><span>' + a + '</span><span class="muted">' + b + '</span></div>';
-      const towns = Object.keys(p.towns).map(Number).sort().map((z) => row('🏘 ' + esc(ZONES[z].name) + ' <span class="muted">level ' + TOWN_LEVEL[z] + '+</span>', 'visits ' + p.towns[z].visits + ' · found ' + day(p.towns[z].first)));
-      const roads = Object.values(p.roads).map((r) => row('🛤 ' + esc(ZONES[r.a].name) + (r.a === r.b ? ' (a loop)' : ' ↔ ' + esc(ZONES[r.b].name)), 'walked ' + r.walked + ' · ' + (r.min === r.max ? r.min : r.min + '–' + r.max) + ' steps'));
+      const tn = (id) => (W()[id] ? esc(W()[id].name) : '?');
+      const towns = Object.keys(p.towns).filter((id) => W()[id]).sort((a, b) => W()[a].z - W()[b].z || byName(W()[a], W()[b])).map((id) => row('🏘 ' + tn(id) + ' <span class="muted">' + sizeName(W()[id]) + ', ' + esc(ZONES[W()[id].z].name) + '</span>', 'visits ' + p.towns[id].visits + ' · found ' + day(p.towns[id].first)));
+      const roads = Object.values(p.roads).map((r) => row('🛤 ' + tn(r.a) + (r.a === r.b ? ' (a loop)' : ' ↔ ' + tn(r.b)), 'walked ' + r.walked + ' · ' + (r.min === r.max ? r.min : r.min + '–' + r.max) + ' steps'));
       const marks = Object.values(p.marks).sort((a, b) => a.z - b.z).map((m) => row('📍 ' + esc(m.name) + ' <span class="muted">' + esc(ZONES[m.z].name) + '</span>', 'found ' + m.found + '×'));
       const lairs = Object.keys(p.lairs).map((n) => { const l = p.lairs[n]; return row((l.kind === 'boss' ? '💀 ' : '⭐ ') + esc(n) + ' <span class="muted">' + esc(ZONES[l.z].name) + '</span>', 'beaten ' + l.beaten + ' / met ' + l.met); });
       return '<div class="placebox">' + sec('Towns', towns) + sec('Roads', roads) + sec('Landmarks', marks) + sec('Lairs', lairs) + '</div><h4>Road log</h4>';
@@ -545,7 +675,10 @@
     function bindMap(p) {
       p.querySelectorAll('details[data-sec]').forEach((d) => d.ontoggle = () => { placesOpen[d.dataset.sec] = d.open; });
       p.querySelectorAll('[data-jpage]').forEach((b) => b.onclick = () => { jpage = b.dataset.jpage; api.dirty(); });
-      p.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => travelTo(+b.dataset.go));
+      p.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => travelTo(b.dataset.go));
+      p.querySelectorAll('[data-fav]').forEach((b) => b.onclick = () => { const d = W()[b.dataset.fav]; d.fav = !d.fav; api.save(); api.dirty(); });
+      p.querySelectorAll('details[data-zsec]').forEach((d) => d.ontoggle = () => { zoneOpen[d.dataset.zsec] = d.open; });
+      const st = p.querySelector('[data-story]'); if (st) st.onclick = () => api.storyTalk();
       const w = p.querySelector('[data-wander]'); if (w) w.onclick = wander;
       const c = p.querySelector('[data-camp]'); if (c) c.onclick = () => api.camp();
       const bc = p.querySelector('[data-breakcamp]'); if (bc) bc.onclick = () => api.breakCamp();
@@ -562,7 +695,7 @@
     }
     function panelQuests() {
       const s = S(), q = s.quests;
-      let h = '<div class="qhead"><b>Quest log</b><span>🎟 ' + s.tokens + ' quest token' + (s.tokens === 1 ? '' : 's') + '</span></div>';
+      let h = (api.storyHtml ? api.storyHtml() : '') + '<div class="qhead"><b>Quest log</b><span>🎟 ' + s.tokens + ' quest token' + (s.tokens === 1 ? '' : 's') + '</span></div>';
       h += '<p class="muted">Take quests from the board in any town. The board refreshes each day; unfinished quests leave with it, finished ones wait for you to claim them. Spend tokens at the Token Shop in any town.</p>';
       h += q.log.length ? q.log.map((x) => questCard(x, false)).join('') : '<p class="muted">No quests taken yet.</p>';
       const open = q.board.filter((x) => !x.accepted);
@@ -571,6 +704,7 @@
     }
     function bindQuests(p) { p.querySelectorAll('[data-claim]').forEach((b) => b.onclick = () => claim(b.dataset.claim)); }
 
-    return { ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, panelQuests, bindQuests, allowed, makeQuest, randomType, zoneStage, TOWN_LEVEL };
+    return { ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, panelQuests, bindQuests, allowed, makeQuest, randomType, zoneStage, ZONE_LEVEL,
+      here, townById, has, hear, buyMap, mapInfo, holdFor, spawnOf, event, groupOf, zoneTop, potionKey, checkDone, QUEST_ITEMS };
   };
 })(window);

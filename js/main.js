@@ -14,7 +14,11 @@ w.onload = () => {
     const b = document.createElement('script'); b.src = 'js/bag.js';
     b.onload = () => {   // then party.js (companions, escorts, guild)
       const pt = document.createElement('script'); pt.src = 'js/party.js';
-      pt.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+      pt.onload = () => {   // then story.js (the campaign), then game.js
+        const st = document.createElement('script'); st.src = 'js/story.js';
+        st.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+        document.body.appendChild(st);
+      };
       document.body.appendChild(pt);
     };
     document.body.appendChild(b);

@@ -25,6 +25,12 @@
     { name: 'The Last Candle', regulars: [['Mortimer Gray', 'barkeep'], ['Ossa the Bonewright', 'trader'], ['Whispering Jory', 'gossip'], ['Cass Nightdice', 'gambler'], ['Grave-Digger Brann', 'brawler']] },
     { name: 'The Molten Mug', regulars: [['Durna Flintmug', 'barkeep'], ['Kesh Ironbargain', 'trader'], ['Ysolde the Seer', 'gossip'], ['Red Mara', 'gambler'], ['Torg Halfmountain', 'brawler']] },
   ];
+  // the taverns of random towns: named and peopled from these, the same every time for the same town
+  const T_ADJ = ['Crooked', 'Sleeping', 'Drowned', 'Golden', 'Rusty', 'Laughing', 'Frozen', 'Lucky', 'Wandering', 'Smoking', 'Silver', 'Muddy'];
+  const T_NOUN = ['Boot', 'Lantern', 'Frog', 'Kettle', 'Stag', 'Barrel', 'Anvil', 'Crow', 'Pike', 'Hearth', 'Wheel', 'Bell'];
+  const FIRST = ['Agna', 'Bertil', 'Cobb', 'Della', 'Ewan', 'Frida', 'Gus', 'Hanne', 'Ilsa', 'Jasper', 'Kit', 'Lotte', 'Magnus', 'Nell', 'Osric', 'Prue', 'Quill', 'Rosk', 'Sabine', 'Tamsin', 'Ulf', 'Vera', 'Wim', 'Yara'];
+  const LAST = ['Barrow', 'Cask', 'Dunmore', 'Fenwick', 'Greaves', 'Hobb', 'Ironside', 'Kettle', 'Larkin', 'Mossfoot', 'Pike', 'Quarry', 'Rook', 'Stubb', 'Thatch', 'Underhill'];
+  const ROLE_ORDER = ['barkeep', 'trader', 'gossip', 'gambler', 'brawler'];
   // passing visitors: one or two a day per tavern, drawn from these; the same name can come back
   const VISITOR_KINDS = [['Sellsword', 'brawler'], ['Pilgrim', 'gossip'], ['Peddler', 'trader'], ['Card Sharp', 'gambler'], ['Wandering Scholar', 'gossip']];
   const VISITOR_NAMES = ['Alder', 'Bryn', 'Corin', 'Dessa', 'Edric', 'Fenna', 'Gale', 'Hask', 'Ivo', 'Juna', 'Kael', 'Lira', 'Mott', 'Nessa', 'Orrin', 'Pia'];
@@ -32,6 +38,7 @@
   // prices and stakes by area (gold grows a lot between areas)
   const DRINK = [10, 40, 150, 500], GIFT = [60, 250, 1000, 4000];
   const STAKE = [[10, 50, 200], [40, 200, 800], [150, 750, 3000], [500, 2500, 10000]];
+  const TOWN_LISTEN = 0.4, TOWN_TALK = 0.3;   // chance a plain overheard rumor, or a friend's talk, is about a town (tuning values)
   const DISCOUNT = [-0.2, 0, 0.05, 0.1, 0.15, 0.2];   // by tier: Unfriendly pays 20% more
   const CONTESTS = { arm: ['Arm wrestling', 'str'], drink: ['Drinking contest', 'con'], cards: ['Card tricks', 'dex'] };
   const ABN = { str: 'STR', dex: 'DEX', con: 'CON', int: 'INT', wis: 'WIS', cha: 'CHA' };
@@ -66,10 +73,22 @@
       if (t.day !== d) { t.day = d; t.used = {}; t.visitors = {}; t.stock = {}; }
       return t;
     }
+    // this town's tavern: a base town keeps its fixed one, a random town gets its own (made from the town's id)
+    const made = {};
+    function tavernOf(town) {
+      if (town.size === 'base') return { name: TAVERNS[town.z].name, key: town.z, regulars: TAVERNS[town.z].regulars };
+      if (!made[town.id]) {
+        const rnd = rngOf('tavern:' + town.id + ':' + town.name), p = (a) => a[Math.floor(rnd() * a.length)], names = {};
+        const regulars = ROLE_ORDER.map((role) => { let n; do n = p(FIRST) + ' ' + p(LAST); while (names[n]); names[n] = 1; return [n, role]; });
+        made[town.id] = { name: 'The ' + p(T_ADJ) + ' ' + p(T_NOUN), key: town.id, regulars };
+      }
+      return made[town.id];
+    }
+    const here = () => api.town();
     // everyone in this town's tavern today
-    function people(z) {
-      const t = data();
-      const list = TAVERNS[z].regulars.map(([name, role]) => ({ id: 'r' + z + ':' + name, name, role, regular: true }));
+    function people() {
+      const t = data(), tv = tavernOf(here()), z = tv.key;
+      const list = tv.regulars.map(([name, role]) => ({ id: 'r' + z + ':' + name, name, role, regular: true }));
       if (!t.visitors[z]) {
         const rnd = rngOf('visit:' + t.day + ':' + z + ':' + (S().name || '')), n = 1 + (rnd() < 0.5 ? 1 : 0), out = [];
         for (let i = 0; i < n; i++) {
@@ -115,6 +134,8 @@
         let extra = '';
         // a small daily kindness from those who trust you
         if (tr >= TRUSTED && !used(p.id, 'perk')) { use(p.id, 'perk'); extra = ' ' + perkGift(p); }
+        // friends sometimes tell you of a town (once a day each)
+        if (tr >= FRIEND && !used(p.id, 'town') && Math.random() < TOWN_TALK) { use(p.id, 'town'); const d = Wd.hear(tr >= TRUSTED ? 'trusted' : 'friend', true); extra += ' They tell you of ' + d.name + ', a ' + d.size + ' ' + d.dist + ' steps to the ' + d.dir + ' (on your Map).'; api.toast('🗺 Heard of ' + esc(d.name)); }
         result(p, p.name + ': ' + line + ' (' + c.text + ' vs DC ' + d + ', they warm to you.)' + extra, true);
         api.askJoin(p, rel(p.id));
       } else {
@@ -147,6 +168,10 @@
       if (good) {
         s.travel.hint = Math.max(s.travel.hint || 0, tr >= FRIEND ? 50 : 25);
         return result(p, 'You overhear ' + p.name + ': something rare hunts the roads from here (rares more likely on your next road). (' + c.text + ' vs DC ' + d + ')', true);
+      }
+      if (Math.random() < TOWN_LISTEN) {
+        const tw = Wd.hear('listen', true); api.toast('🗺 Heard of ' + esc(tw.name));
+        return result(p, 'You overhear ' + p.name + ' talk about ' + tw.name + ', a ' + tw.size + ' ' + tw.dist + ' steps to the ' + tw.dir + ' (on your Map). (' + c.text + ' vs DC ' + d + ')', true);
       }
       return result(p, 'You overhear ' + p.name + ': ' + pick(RUMORS) + '. (' + c.text + ' vs DC ' + d + ')', null);
     }
@@ -238,7 +263,7 @@
     // the barkeep's room: a Trusted barkeep halves the long rest, a Sworn one quarters it
     function innMult() {
       const z = S().travel && S().travel.at; if (z == null) return 1;
-      const id = 'r' + z + ':' + TAVERNS[z].regulars[0][0], tr = tierOf(rel(id));
+      const tv = tavernOf(here()), id = 'r' + tv.key + ':' + tv.regulars[0][0], tr = tierOf(rel(id));
       return tr >= SWORN ? 0.25 : tr >= TRUSTED ? 0.5 : 1;
     }
 
@@ -250,9 +275,9 @@
     }
     function html() {
       const z = area(); if (z == null) return '';
-      const s = S(), list = people(z);
-      let h = '<div class="qhead"><b>🍺 ' + esc(TAVERNS[z].name) + '</b><button class="btn small" data-tleave>Back to town</button></div>';
-      h += '<p class="muted">' + esc(ZONES[z].name) + ' · talk, drink, gamble and compete. Checks are DC ' + dc() + ' here. What you do today with each person resets tomorrow.</p>';
+      const s = S(), list = people();
+      let h = '<div class="qhead"><b>🍺 ' + esc(tavernOf(here()).name) + '</b><button class="btn small" data-tleave>Back to town</button></div>';
+      h += '<p class="muted">' + esc(here().name) + ', ' + esc(ZONES[z].name) + ' · talk, drink, gamble and compete. Checks are DC ' + dc() + ' here. What you do today with each person resets tomorrow.</p>';
       for (const p of list) {
         const open = sel === p.id, pq = personalQuest(p);
         h += '<div class="quest npc' + (open ? ' bonus' : '') + '" data-npc="' + esc(p.id) + '"><div class="qr"><span><b>' + esc(p.name) + '</b> <span class="muted">' + ROLES[p.role].tag + (p.regular ? '' : ' · visitor') + '</span></span>' + relBar(p) + '</div>';
@@ -307,7 +332,7 @@
     }
     function bind(panel) {
       const z = area(); if (z == null) return;
-      const list = people(z), find = (id) => list.find((p) => p.id === id);
+      const list = people(), find = (id) => list.find((p) => p.id === id);
       const lv = panel.querySelector('[data-tleave]'); if (lv) lv.onclick = () => { api.closeTavern(); };
       panel.querySelectorAll('[data-npc]').forEach((el) => {
         el.onclick = (e) => {
@@ -328,6 +353,6 @@
     }
     // a change from outside the tavern (a companion who left you)
     function adjust(id, n) { const t = data(); t.rel[id] = Math.max(-20, Math.min(100, (t.rel[id] || 0) + n)); }
-    return { html, bind, innMult, onQuestClaimed, adjust, name: (z) => TAVERNS[z].name };
+    return { html, bind, innMult, onQuestClaimed, adjust, name: () => tavernOf(here()).name };
   };
 })(window);

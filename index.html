@@ -126,6 +126,16 @@
   /* boss controls */
   /* the map and the quest board */
   .mapbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .towns { display: flex; flex-direction: column; gap: 5px; margin: 4px 0; }
+  .townrow { display: flex; gap: 5px; align-items: stretch; }
+  .townrow > .btn:first-child { flex: 1; text-align: left; }
+  .townrow .btn small { display: block; font-weight: 400; font-size: 10px; color: var(--dim); }
+  .townrow .btn.primary small { color: #ffd8b0; }
+  .favbtn { min-width: 38px; font-size: 16px; color: #ffcf6b; }
+  .dlg .spk { font-weight: 700; color: var(--ember2); margin-bottom: 4px; }
+  .dlg p { line-height: 1.45; }
+  .dlg p.narr { font-style: italic; color: #d8c8ff; }
+  .quest.story .qd { color: var(--text); }
   .mapbtns .btn.primary small { color: #ffd8b0; }
   .where { display: flex; flex-direction: column; margin-bottom: 6px; font-size: 14px; }
   .where .muted { font-size: 11px; }
