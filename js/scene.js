@@ -523,7 +523,7 @@ function render(dt) {
 }
 
 // ---------- the canvas ----------
-let cv = null, ctx = null, low = null, lowCtx = null, img = null, K = 1;
+let cv = null, ctx = null, low = null, lowCtx = null, img = null, K = 1, EXTRA = 0;   // EXTRA: sky rows added on top when the canvas is taller than 256:144
 function init(canvas) {
   cv = canvas; ctx = cv.getContext('2d');
   low = document.createElement('canvas'); low.width = LW; low.height = LH; lowCtx = low.getContext('2d');
@@ -535,7 +535,10 @@ function size() {
   if (!cv) return;
   const w = cv.clientWidth * (window.devicePixelRatio || 1);
   K = Math.max(1, Math.floor(w / LW));
-  cv.width = LW * K; cv.height = LH * K;
+  // a taller box (the panel is hidden): keep the scene's scale and stretch the top sky row up to fill it
+  const tall = cv.closest('.collapsed');
+  EXTRA = tall ? Math.max(0, Math.floor(cv.clientHeight * LW / cv.clientWidth) - LH) : 0;
+  cv.width = LW * K; cv.height = (LH + EXTRA) * K;
 }
 function draw(dt, hud) {
   render(dt);
@@ -546,8 +549,9 @@ function draw(dt, hud) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
-  ctx.drawImage(low, sx * K, sy * K, LW * K, LH * K);
-  ctx.setTransform(K, 0, 0, K, 0, 0);
+  if (EXTRA) ctx.drawImage(low, 0, 0, LW, 1, sx * K, 0, LW * K, (EXTRA + sy + 1) * K);
+  ctx.drawImage(low, sx * K, (sy + EXTRA) * K, LW * K, LH * K);
+  ctx.setTransform(K, 0, 0, K, 0, EXTRA * K);
   if (hud) drawHud(hud, dt);
 }
 

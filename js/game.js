@@ -177,7 +177,9 @@
   const B = { phase: 'road', t: 0, m: null, f: null, queue: [], gap: 0, heroHpShown: 0, monHpShown: 0, mode: 'idle', zoneShown: -1 };
   let dirty = true;
 
-  function setPhase(p, text) { B.phase = p; B.t = 0; FX.setPhase(p === 'road' ? 'walk' : p === 'hold' ? 'town' : p, text); }
+  function setPhase(p, text) {
+    if (p !== 'fight' && p !== 'walk' && logLines.length) { logLines.length = 0; $('logline').innerHTML = ''; }   // the fight log shows over the scene only in a fight
+    B.phase = p; B.t = 0; FX.setPhase(p === 'road' ? 'walk' : p === 'hold' ? 'town' : p, text); }
   const inFight = () => BF.on || B.phase === 'fight' || B.phase === 'walk';
   function showZone() { const z = Wd.area(); if (z !== B.zoneShown) { B.zoneShown = z; FX.setZone(ZONES[z], z); } }
   // where the hero should be now: resting, in town, held by a boss, or on the road
@@ -458,7 +460,7 @@
     FX.setMonster(B.m); setPhase('fight');
     BF.f = C.newFight(stats, S.res, B.m, { boss: !!B.m.boss });
     BF.bonus = null; BF.reckless = false; BF.busy = true;
-    $('idleui').style.display = 'none'; $('bossui').classList.add('on');
+    $('idleui').style.display = 'none'; $('tabs').style.display = 'none'; $('app').classList.remove('collapsed'); $('bossui').classList.add('on');
     $('bosslog').innerHTML = '';
     const sp = B.m.special ? ' Special: ' + B.m.special.name + ' (' + B.m.special.save.toUpperCase() + ' save DC ' + B.m.dc + ').' : '';
     blog('h', B.m.name + ' — CR ' + B.m.cr + ', AC ' + B.m.ac + ', ' + B.m.hp + ' HP, ' + B.m.attacks + ' attack' + (B.m.attacks > 1 ? 's' : '') + ' of ' + R.diceText(B.m.dice, B.m.dmgBonus) + ' ' + B.m.dmgType + ' (+' + B.m.toHit + ' to hit).' + sp);
@@ -518,7 +520,7 @@
     const won = BF.f.won && !BF.f.heroDown, m = B.m, ctx = BF.ctx;
     setTimeout(() => {
       BF.on = false; BF.ctx = null; B.mode = 'idle';
-      $('bossui').classList.remove('on'); $('idleui').style.display = 'flex';
+      $('bossui').classList.remove('on'); $('idleui').style.display = ''; $('tabs').style.display = '';
       recalc(); B.heroHpShown = S.res.hp; FX.setMonster(null); B.m = null;
       ctx.onEnd(won, !!fled, m); dirty = true; save();
     }, fled ? 0 : 900);
@@ -584,39 +586,44 @@
     const key = [S.name, L, S.xp, S.gold, where, !!t.hold, C.hitDice(S.res, stats), Math.round(B.heroHpShown), stats.maxHp, stats.ac, S.res.rage, S.res.secondWind, S.res.actionSurge, S.res.breath, S.res.rebuke, (S.res.slots || []).join(), S.pendingAsi, B.mode, JSON.stringify(S.res.potions), S.quests && S.quests.log.map((q) => q.done ? 1 : 0).join()].join('|');
     if (key === lastHud) return;
     lastHud = key;
-    $('hName').textContent = S.name;
-    $('hCls').textContent = R.raceLabel(S.race, S.sub) + ' ' + R.CLASSES[S.cls].name + ' · Level ' + L + (S.pendingAsi ? ' · ★' : '');
+    $('hLv').textContent = 'Lv ' + L + (S.pendingAsi ? ' ★' : '');
     $('xpBar').firstChild.style.width = Math.min(100, pct * 100) + '%';
     $('xpBar').lastChild.textContent = next ? fmt(S.xp) + ' / ' + fmt(next) + ' XP' : 'MAX LEVEL';
     $('goldN').textContent = fmt(S.gold);
     $('zoneName').textContent = ZONES[Wd.area()].name;
-    $('stageN').textContent = where;
     const hp = Math.max(0, Math.round(B.heroHpShown));
     const mx = C.maxHp(stats, S.res);
     $('hpBar').firstChild.style.width = (hp / Math.max(1, mx) * 100) + '%';
-    $('hpBar').lastChild.textContent = hp + ' / ' + mx + (mx < stats.maxHp ? ' (drained)' : '') + ' HP · AC ' + stats.ac;
+    const temp = S.res.tempHp > 0 ? ' +' + S.res.tempHp : '';
+    $('hpBar').lastChild.textContent = '❤ ' + hp + ' / ' + mx + temp + (mx < stats.maxHp ? ' (drained)' : '') + '  ·  🛡 AC ' + stats.ac;
+    // feature icons with counts; tap one for its name
     const chips = [];
     const s = stats, res = S.res;
-    if (s.cls === 'fighter') { chips.push(['Second Wind', res.secondWind]); if (s.actionSurge) chips.push(['Surge', res.actionSurge]); }
-    if (s.cls === 'barbarian') chips.push(['Rage ' + (s.rageUses > 50 ? '∞' : res.rage + '/' + s.rageUses), res.rage]);
-    if (s.cls === 'wizard') chips.push(['Slots ' + (res.slots || []).join('/'), (res.slots || []).some((n) => n > 0)]);
-    if (s.breath) chips.push(['Breath', res.breath]);
-    if (s.rebuke) chips.push(['Rebuke', res.rebuke]);
-    if (s.traits.relentless) chips.push(['Relentless', res.relentless]);
-    chips.push(['HD ' + C.hitDice(res, s) + '/' + s.level, C.hitDice(res, s) > 0]);
-    if (res.inspired > 0) chips.push(['Inspired ×' + res.inspired, true]);
-    if (res.tempHp > 0) chips.push(['+' + res.tempHp + ' temp HP', true]);
+    if (s.cls === 'fighter') { chips.push(['💨', res.secondWind, 'Second Wind']); if (s.actionSurge) chips.push(['⚡', res.actionSurge, 'Action Surge']); }
+    if (s.cls === 'barbarian') chips.push(['😤', s.rageUses > 50 ? '∞' : res.rage, 'Rage']);
+    if (s.cls === 'wizard') { const sl = (res.slots || []).reduce((a, n) => a + n, 0); chips.push(['🔮', sl, 'Spell slots ' + (res.slots || []).join('/')]); }
+    if (s.breath) chips.push(['🐉', res.breath, 'Breath Weapon']);
+    if (s.rebuke) chips.push(['🔥', res.rebuke, 'Hellish Rebuke']);
+    if (s.traits.relentless) chips.push(['💀', res.relentless, 'Relentless Endurance']);
+    chips.push(['🎲', C.hitDice(res, s), 'Hit dice ' + C.hitDice(res, s) + '/' + s.level]);
+    if (res.inspired > 0) chips.push(['🌟', res.inspired, 'Inspiration: advantage for ' + res.inspired + ' more fight' + (res.inspired > 1 ? 's' : '')]);
+    if (res.tempHp > 0) chips.push(['💙', res.tempHp, res.tempHp + ' temporary hit points']);
     const pots = R.POTIONS.reduce((a, p) => a + (res.potions[p.key] || 0), 0);
-    chips.push(['🧪 ' + pots, pots > 0]);
-    $('chips').innerHTML = chips.map(([t, on]) => '<span class="chip' + (on ? ' on' : '') + '">' + esc(t) + '</span>').join('');
+    chips.push(['🧪', pots, 'Healing potions']);
+    $('chips').innerHTML = chips.map(([i, n, tip]) => '<span class="chip' + (n ? ' on' : '') + '" data-tip="' + esc(tip) + '">' + i + (n === 1 && tip.indexOf('potion') < 0 && i !== '🎲' ? '' : n) + '</span>').join('');
     const bb = $('bossbtn');
     bb.style.display = t.hold ? '' : 'none';
     bb.classList.toggle('ready', !!t.hold);
     if (t.hold) bb.textContent = '⚔ ' + t.hold.m.name.toUpperCase() + ': CHOOSE';
-    document.querySelector('[data-tab=hero]').innerHTML = 'Hero' + (S.pendingAsi ? '<span class="dot"></span>' : '');
-    document.querySelector('[data-tab=quests]').innerHTML = 'Quests' + (S.quests && S.quests.log.some((q) => q.done && !q.claimed) ? '<span class="dot"></span>' : '');
+    tabDot('hero', !!S.pendingAsi);
+    tabDot('quests', !!(S.quests && S.quests.log.some((q) => q.done && !q.claimed)));
   }
 
+  function tabDot(t, on) {
+    const b = document.querySelector('[data-tab=' + t + ']'), d = b.querySelector('.dot');
+    if (on && !d) b.insertAdjacentHTML('beforeend', '<span class="dot"></span>'); else if (!on && d) d.remove();
+  }
+  $('chips').onclick = (e) => { const c = e.target.closest('.chip'); if (c) toast(c.dataset.tip); };
   let tab = 'hero', lastPanel = '';
   function renderPanel() {
     dirty = false;
@@ -652,7 +659,7 @@
   }
   function heroPanel() {
     const s = stats;
-    let h = '';
+    let h = '<div class="qhead"><b>' + esc(S.name) + '</b><span class="muted">' + esc(R.raceLabel(S.race, S.sub) + ' ' + R.CLASSES[S.cls].name) + ' · Level ' + S.level + '</span></div>';
     if (S.pendingAsi) h += asiBlock();
     h += '<div class="scores">' + R.ABILITIES.map((a) => {
       const base = S.scores[a], tot = s.scores[a], m = s.mods[a];
@@ -865,13 +872,18 @@
     const rsBtn = p.querySelector('[data-reset]'); if (rsBtn) rsBtn.onclick = () => modal('<h3>Start over?</h3><p>This deletes ' + esc(S.name) + ', all gear and gold. It cannot be undone.</p>', [
       { text: 'Keep playing', primary: true }, { text: 'Delete and start over', fn: () => { S = null; localStorage.removeItem(SAVE_KEY); location.reload(); } }]);
   }
+  // tapping the open tab hides the panel so the scene gets the room; any tab brings it back
   function gotoTab(t) {
     if (BF.on) return;
+    $('app').classList.remove('collapsed'); FX.size();
     tab = t; lastPanel = '';
     document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === t));
     renderPanel();
   }
-  document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => gotoTab(b.dataset.tab));
+  document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
+    if (b.dataset.tab === tab && !$('app').classList.contains('collapsed')) { $('app').classList.add('collapsed'); FX.size(); }
+    else gotoTab(b.dataset.tab);
+  });
   $('bossbtn').onclick = () => { if (S.travel.hold) askHold(); };
 
   // ---------- offline progress: the same fights, simulated ----------
