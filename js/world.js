@@ -31,6 +31,14 @@
   ];
   const ABN = { str: 'STR', dex: 'DEX', con: 'CON', int: 'INT', wis: 'WIS', cha: 'CHA' };
   const TOKENS = { normal: 1, bonus: 3 };
+  // the token shop: 5 offers a day, each once; prices are tuning values (a full day of quests pays about 6 tokens)
+  const BOOST_MS = 30 * 60 * 1000;
+  const TOKEN_POOL = {
+    gear: [{ rarity: 2, price: 6 }, { rarity: 3, price: 15 }],
+    potion: [{ key: 'superior', n: 2, price: 2 }, { key: 'supreme', n: 1, price: 5 }],
+    skip: [{ kind: 'short', price: 1, name: 'Short rest skip' }, { kind: 'long', price: 3, name: 'Long rest skip' }],
+    boost: [{ key: 'xp', price: 3, name: '+50% XP for 30 min' }, { key: 'gold', price: 3, name: '+50% gold for 30 min' }, { key: 'rare', price: 3, name: 'Rares 3× as likely for 30 min' }],
+  };
 
   // ---------- narration: simple lines for now ----------
   const QUIET = [
@@ -58,6 +66,7 @@
     const zoneStage = (z) => z * STAGES_PER_ZONE + 1 + Math.floor(Math.random() * STAGES_PER_ZONE);
     const allowed = (z) => S().level >= TOWN_LEVEL[z];
     const groupOf = (type) => { for (const g in api.VERSIONS) if (api.VERSIONS[g].indexOf(type) >= 0) return g; return type; };
+    const boosted = (k) => !!(S().boosts && S().boosts[k] > Date.now());
     const potionKey = (z) => (z >= 2 ? 'greater' : 'healing');
     const potionName = (k) => { const n = R.POTIONS.find((p) => p.key === k).name; return n.indexOf('Potion') === 0 ? n : 'Potion of ' + n; };
 
@@ -123,7 +132,8 @@
       t.step++;
       if (t.step >= t.len) return arrive(sim);
       const z = area();
-      const odds = ODDS.map(([k, w]) => [k, k === 'rare' && t.hint > 0 ? w * HINT_MULT : w]);
+      const rareUp = t.hint > 0 || boosted('rare');
+      const odds = ODDS.map(([k, w]) => [k, k === 'rare' && rareUp ? w * HINT_MULT : w]);
       if (t.hint > 0) t.hint--;
       let kind = root.EF && root.EF.forceStep; if (kind) root.EF.forceStep = null;
       if (!kind) { let r = Math.random() * odds.reduce((a, o) => a + o[1], 0); for (const [k, w] of odds) { if ((r -= w) < 0) { kind = k; break; } } }
@@ -354,6 +364,51 @@
       api.dirty();
     }
 
+    // ---------- the token shop (in town): a daily rotation ----------
+    function tokenShop() {
+      const s = S(), d = today();
+      if (s.tshop && s.tshop.day === d) return s.tshop;
+      const rnd = rngOf('tokens:' + d + ':' + (s.name || '')), p = (a) => a[Math.floor(rnd() * a.length)];
+      const zs = openZones(), cr = R.stageCrIndex(zoneTop(zs[zs.length - 1]));
+      const offers = [];
+      for (let i = 0; i < 2; i++) { const g = p(TOKEN_POOL.gear), slot = p(R.SLOTS); offers.push({ type: 'gear', price: g.price, item: R.makeItem(g.rarity, slot, null, cr) }); }
+      const po = p(TOKEN_POOL.potion); offers.push({ type: 'potion', price: po.price, key: po.key, n: po.n });
+      const sk = p(TOKEN_POOL.skip); offers.push({ type: 'skip', price: sk.price, kind: sk.kind, name: sk.name });
+      const bo = p(TOKEN_POOL.boost); offers.push({ type: 'boost', price: bo.price, key: bo.key, name: bo.name });
+      offers.forEach((o, i) => { o.id = i; o.sold = false; });
+      s.tshop = { day: d, offers };
+      return s.tshop;
+    }
+    function offerName(o) { return o.type === 'gear' ? o.item.name : o.type === 'potion' ? o.n + ' × ' + potionName(o.key) : o.name; }
+    function buyToken(id) {
+      const s = S(), o = tokenShop().offers[id];
+      if (!o || o.sold || s.tokens < o.price || T().at == null) return;
+      if (o.type === 'gear' && s.bag.length >= api.BAG_MAX) { api.toast('Your bag is full'); return; }
+      s.tokens -= o.price; o.sold = true;
+      if (o.type === 'gear') api.addItem(o.item, true);
+      else if (o.type === 'potion') s.res.potions[o.key] = (s.res.potions[o.key] || 0) + o.n;
+      else if (o.type === 'skip') { s.skips = s.skips || { short: 0, long: 0 }; s.skips[o.kind]++; }
+      else if (o.type === 'boost') { s.boosts = s.boosts || {}; s.boosts[o.key] = Math.max(Date.now(), s.boosts[o.key] || 0) + BOOST_MS; }
+      say('Token shop: you trade ' + o.price + ' token' + (o.price > 1 ? 's' : '') + ' for ' + offerName(o) + '.', 'g');
+      api.toast('🎟 ' + esc(offerName(o))); api.save();
+    }
+    function tokenShopHtml() {
+      const s = S();
+      let h = '<div class="board"><h4>Token Shop · 🎟 ' + s.tokens + ' · new offers each day</h4>';
+      for (const o of tokenShop().offers) {
+        const label = o.type === 'gear' ? api.rarSpan(o.item) + ' <span class="muted">' + R.SLOT_NAMES[o.item.slot] + (R.canUse(s.cls, o.item) ? ', not for your class' : '') + '</span>' : esc(offerName(o));
+        const sub = o.type === 'skip' ? 'kept until you use it in a rest' : o.type === 'boost' ? 'starts now' : '';
+        h += '<div class="quest"><div class="qr"><span>' + label + (sub ? '<br><span class="muted">' + sub + '</span>' : '') + '</span>' +
+          (o.sold ? '<span class="muted">sold</span>' : '<button class="btn small" data-tbuy="' + o.id + '"' + (s.tokens < o.price ? ' disabled' : '') + '>🎟 ' + o.price + '</button>') + '</div></div>';
+      }
+      return h + '</div>';
+    }
+    function boostText() {
+      const s = S(), now = Date.now(), out = [];
+      for (const [k, n] of [['xp', '+50% XP'], ['gold', '+50% gold'], ['rare', 'rares 3×']]) if (s.boosts && s.boosts[k] > now) out.push(n + ' ' + Math.ceil((s.boosts[k] - now) / 60000) + 'm');
+      return out.join(' · ');
+    }
+
     // ---------- the Map tab ----------
     function questCard(q, board) {
       const r = q.reward, rw = [fmt(r.xp) + ' XP', fmt(r.gold) + 'g', r.tokens + ' token' + (r.tokens > 1 ? 's' : '')];
@@ -376,7 +431,11 @@
         h += '<div class="where"><b>' + esc(ZONES[t.from].name) + ' → ' + dest + '</b><span class="muted">now in ' + esc(ZONES[area()].name) + '</span></div>';
         h += '<div class="bar road"><i style="width:' + (t.step / t.len * 100) + '%"></i><span>step ' + t.step + ' / ' + t.len + '</span></div>';
       }
-      if (rest) h += '<div class="restbox">' + esc(rest.text) + '</div>';
+      if (rest) {
+        const sk = (s.skips && s.skips[rest.kind]) || 0;
+        h += '<div class="restbox">' + esc(rest.text) + (sk ? ' <button class="btn small" data-skip>Skip it (' + sk + ' left)</button>' : '') + '</div>';
+      }
+      const bt = boostText(); if (bt) h += '<div class="restbox">🎟 Boosts: ' + esc(bt) + '</div>';
       if (t.hold) h += '<div class="quest bonus"><b>' + esc(t.hold.m.name) + '</b> waits for your choice. <button class="btn small primary" data-hold>Choose</button></div>';
       if (t.offer) h += '<div class="quest"><b>Merchant:</b> ' + esc(t.offer.name) + ' for ' + fmt(t.offer.price) + 'g<div class="qr"><span class="muted">until the next town</span><span><button class="btn small" data-pass>Pass</button> <button class="btn small primary" data-buyoffer' + (s.gold < t.offer.price ? ' disabled' : '') + '>Buy</button></span></div></div>';
       if (t.help) h += '<div class="quest"><b>Farmer\'s request:</b> kill the next ' + t.help.need + ' monsters (' + t.help.have + '/' + t.help.need + ')</div>';
@@ -395,6 +454,7 @@
         const locked = [0, 1, 2, 3].filter((z) => !allowed(z));
         if (locked.length) h += '<p class="muted">Too dangerous yet: ' + locked.map((z) => esc(ZONES[z].name) + ' (level ' + TOWN_LEVEL[z] + ')').join(', ') + '.</p>';
         h += '<div class="board"><h4>Quest Board · ' + esc(s.quests.day) + '</h4>' + s.quests.board.map((q) => questCard(q, true)).join('') + '</div>';
+        h += tokenShopHtml();
       }
       h += '<h4>Journal</h4><div class="journal">' + t.log.slice(-14).reverse().map((l) => '<div class="' + l.c + '">' + esc(l.t) + '</div>').join('') + '</div>';
       return h;
@@ -409,11 +469,13 @@
       const bo = p.querySelector('[data-buyoffer]'); if (bo) bo.onclick = buyOffer;
       const pa = p.querySelector('[data-pass]'); if (pa) pa.onclick = () => { T().offer = null; api.dirty(); };
       p.querySelectorAll('[data-accept]').forEach((b) => b.onclick = () => accept(b.dataset.accept));
+      p.querySelectorAll('[data-tbuy]').forEach((b) => b.onclick = () => buyToken(+b.dataset.tbuy));
+      const sk = p.querySelector('[data-skip]'); if (sk) sk.onclick = () => api.skipRest();
     }
     function panelQuests() {
       const s = S(), q = s.quests;
       let h = '<div class="qhead"><b>Quest log</b><span>🎟 ' + s.tokens + ' quest token' + (s.tokens === 1 ? '' : 's') + '</span></div>';
-      h += '<p class="muted">Take quests from the board in any town. The board refreshes each day; unfinished quests leave with it, finished ones wait for you to claim them. A token shop is coming later.</p>';
+      h += '<p class="muted">Take quests from the board in any town. The board refreshes each day; unfinished quests leave with it, finished ones wait for you to claim them. Spend tokens at the Token Shop in any town.</p>';
       h += q.log.length ? q.log.map((x) => questCard(x, false)).join('') : '<p class="muted">No quests taken yet.</p>';
       const open = q.board.filter((x) => !x.accepted);
       if (open.length) h += '<h4>On today\'s board (in town)</h4>' + open.map((x) => '<div class="quest dim"><b>' + (x.bonus ? '★ ' : '') + esc(x.title) + '</b> <span class="muted">· ' + esc(ZONES[x.z].name) + '</span></div>').join('');

@@ -144,6 +144,7 @@
 
   // ---------- rewards ----------
   function gainXp(n) {
+    n = Math.round(n * boost('xp'));
     if (S.level >= R.MAX_LEVEL) { S.xp += n; return; }
     S.xp += n;
     const L = R.levelForXp(S.xp);
@@ -157,7 +158,8 @@
       dirty = true;
     }
   }
-  function gainGold(n) { S.gold += Math.round(n * (1 + (stats.gold || 0) / 100)); }
+  const boost = (k) => (S.boosts && S.boosts[k] > Date.now() ? 1.5 : 1);   // token-shop boosts
+  function gainGold(n) { S.gold += Math.round(n * (1 + (stats.gold || 0) / 100) * boost('gold')); }
   // add an item to the bag, or sell it if auto-sell says so or the bag is full; returns 'kept' or 'sold'
   function addItem(it, quiet) {
     if (it.rarity <= S.settings.autoSell || S.bag.length >= BAG_MAX) { S.gold += it.value; if (!quiet) toast('Sold ' + rarSpan(it) + ' +' + it.value + 'g'); return 'sold'; }
@@ -289,6 +291,11 @@
   function restText() { if (!S.rest) return ''; return (S.rest.kind === 'short' ? 'Short rest ' : S.travel.at != null ? 'At the inn ' : 'Camp ') + clock(S.rest.until - Date.now()); }
   function restInfo() { return S.rest ? { kind: S.rest.kind, text: restText() + ' left' + (S.rest.kind === 'short' ? ' (then hit dice heal you)' : ' (then everything is restored)') } : null; }
   function camp() { if (S.rest || inFight() || S.travel.hold) return; startRest('long'); }
+  function skipRest() {
+    if (!S.rest || inFight()) return;
+    const k = S.rest.kind; if (!S.skips || !S.skips[k]) return;
+    S.skips[k]--; S.rest.until = Date.now(); Wd.say('You use a ' + k + ' rest skip.', 'g');
+  }
   function breakCamp() { if (!S.rest) return; S.rest = null; Wd.say('You get up and move on, unrested.'); resume(); save(); }
   let restSec = -1;
   function tickRest() {
@@ -870,7 +877,7 @@
     showOffline(out);
   }
   function gainXpQuiet(n) {
-    S.xp += n;
+    S.xp += Math.round(n * boost('xp'));
     if (S.level >= R.MAX_LEVEL) return;
     const L = R.levelForXp(S.xp);
     if (L > S.level) { for (const a of R.ASI_LEVELS) if (a > S.level && a <= L) S.pendingAsi++; S.level = L; recalc(); }
@@ -996,7 +1003,7 @@
   // ---------- the world: zone maps and the quest board (js/world.js) ----------
   const Wd = window.EFWorld({
     R, C, FX, ZONES, VERSIONS, BOOK_NAMES, esc, fmt, rarSpan, toast, modal, addItem, dropItem, gainGold, gainXp, gotoTab, save,
-    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold,
+    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, BAG_MAX,
     dirty: () => { dirty = true; },
     setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
     onRoad: () => { resume(); dirty = true; },
