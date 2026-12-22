@@ -298,7 +298,7 @@
       const sub = !d.met[c.act] ? 'the story begins here' : q && q.done ? 'your task is done: talk' : 'story: ' + c.title;
       return '<button class="btn primary" data-story>💬 ' + esc(g.name) + '<small>' + esc(sub) + '</small></button>';
     }
-    // the story box at the top of the Quests tab
+    // the story box at the top of the quest window's Story tab
     function html() {
       const d = data(), c = cur();
       let h = '<div class="quest bonus story"><div class="qt"><b>📜 The Ember Ward</b>';

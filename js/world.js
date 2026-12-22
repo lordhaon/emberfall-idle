@@ -550,9 +550,12 @@
       b.accepted = true; q.log.push(Object.assign({}, b));
       api.toast('Quest accepted: ' + esc(b.title)); api.save(); api.dirty();
     }
-    function claim(id) {
+    // guild contracts are handed in at a guild hall (the user's pick 2026-12-22); after: run when the reward box closes
+    const atHall = () => T().at != null && has(here(), 'hall');
+    function claim(id, after) {
       const s = S(), q = s.quests.log.find((x) => x.id === id);
-      if (!q || !q.done || q.claimed) return;
+      if (!q || !q.done || q.claimed || q.story) return;
+      if (q.guild && !atHall()) return;
       q.claimed = true;
       const r = q.reward, parts = [];
       api.gainXp(r.xp); api.gainGold(r.gold); s.tokens += r.tokens;
@@ -562,13 +565,13 @@
       s.quests.log = s.quests.log.filter((x) => !x.claimed);
       if (q.personal && api.onQuestClaimed) api.onQuestClaimed(q);
       sfx('quest');
-      api.modal('<h3>Quest complete</h3><p><b>' + esc(q.title) + '</b></p><p>' + parts.join('<br>') + '</p>', [{ text: 'OK', primary: true }]);
+      api.modal('<h3>Quest complete</h3><p><b>' + esc(q.title) + '</b></p><p>' + parts.join('<br>') + '</p>', [{ text: 'OK', primary: true, fn: after }]);
       api.dirty(); api.save();
     }
     function checkDone(q, sim) {
       if (q.have >= q.need && !q.done) {
         q.done = true;
-        if (!sim && !q.side) { api.toast('✔ Quest done: ' + esc(q.title) + (q.story ? ' (go back to ' + esc(q.giver) + ')' : ' (claim it in Quests)')); sfx('quest'); }
+        if (!sim && !q.side) { api.toast('✔ Quest done: ' + esc(q.title) + (q.story ? ' (go back to ' + esc(q.giver) + ')' : q.guild ? ' (hand it in at a guild hall)' : ' (claim it from 📜 Quests)')); sfx('quest'); }
       }
     }
     // a monster died (idle fight, hand fight, offline)
@@ -647,7 +650,8 @@
       let act;
       if (board) act = q.accepted ? '<span class="muted">accepted</span>' : '<button class="btn small" data-accept="' + esc(q.id) + '">Accept</button>';
       else if (q.story) act = '<span class="muted">' + (q.done ? '📜 return to ' + esc(q.giver) : Math.min(q.have, q.need) + ' / ' + q.need) + '</span>';
-      else act = q.done ? '<button class="btn small primary" data-claim="' + esc(q.id) + '">Claim</button>' : '<span class="muted">' + Math.min(q.have, q.need) + ' / ' + q.need + '</span>';
+      else if (q.guild && q.done && !atHall()) act = '<span class="muted">✔ hand in at a guild hall</span>';
+      else act = q.done ? '<button class="btn small primary" data-claim="' + esc(q.id) + '">' + (q.guild ? 'Hand in' : 'Claim') + '</button>' : '<span class="muted">' + Math.min(q.have, q.need) + ' / ' + q.need + '</span>';
       return '<div class="quest' + (q.bonus ? ' bonus' : '') + (q.done ? ' done' : '') + '"><div class="qt"><b>' + (q.bonus ? '★ ' : '') + esc(q.title) + '</b> <span class="muted">' + esc(ZONES[q.z].name) + '</span></div>' +
         '<div class="qd">' + esc(q.text) + '</div>' + (!board ? '<div class="bar qbar"><i style="width:' + Math.min(100, q.have / q.need * 100) + '%"></i></div>' : '') +
         '<div class="qr"><span class="muted">Reward: ' + rw.join(' · ') + '</span>' + act + '</div></div>';
@@ -782,18 +786,47 @@
       const sk = p.querySelector('[data-skip]'); if (sk) sk.onclick = () => api.skipRest();
       const ad = p.querySelector('[data-adskip]'); if (ad) ad.onclick = () => api.adSkipRest();
     }
-    function panelQuests() {
-      const s = S(), q = s.quests;
-      let h = (api.storyHtml ? api.storyHtml() : '') + '<div class="qhead"><b>Quest log</b><span>🎟 ' + s.tokens + ' quest token' + (s.tokens === 1 ? '' : 's') + '</span></div>';
-      h += '<p class="muted">Take quests from the board in any town. The board refreshes each day; unfinished quests leave with it, finished ones wait for you to claim them. Spend tokens at the Token Shop in any town.</p>';
-      h += q.log.length ? q.log.map((x) => questCard(x, false)).join('') : '<p class="muted">No quests taken yet.</p>';
-      const open = q.board.filter((x) => !x.accepted);
-      if (open.length) h += '<h4>On today\'s board (in town)</h4>' + open.map((x) => '<div class="quest dim"><b>' + (x.bonus ? '★ ' : '') + esc(x.title) + '</b> <span class="muted">· ' + esc(ZONES[x.z].name) + '</span></div>').join('');
-      return h;
+    // ---------- the quest window, from the 📜 badge on the scene (the user's design 2026-12-22) ----------
+    // Story, Daily (town board), Guild (contracts: handed in at a hall), Misc (tavern friends' jobs, side story
+    // hunts, the farmer's request, the travelling merchant). Daily and Misc claim from anywhere.
+    const QTABS = [['story', 'Story'], ['daily', 'Daily'], ['guild', 'Guild'], ['misc', 'Misc']];
+    const qTab = (q) => q.guild ? 'guild' : q.personal || q.side ? 'misc' : q.story ? 'story' : 'daily';
+    const readyIn = (tab) => S().quests.log.filter((q) => q.done && !q.claimed && (!tab || qTab(q) === tab)).length;
+    function questWindow(tab) {
+      const s = S(), q = s.quests, t = T(), list = q.log.filter((x) => qTab(x) === tab);
+      let h = '<div class="qhead"><b>📜 Quests</b><span>🎟 ' + s.tokens + ' token' + (s.tokens === 1 ? '' : 's') + '</span></div>';
+      h += '<div class="subtabs">' + QTABS.map(([k, n]) => { const r = readyIn(k); return '<button data-qtab="' + k + '"' + (k === tab ? ' class="on"' : '') + '>' + n + (r ? ' ✔' + r : '') + '</button>'; }).join('') + '</div>';
+      h += '<div class="qwin">';
+      if (tab === 'story') {
+        h += (api.storyHtml ? api.storyHtml() : '') + list.map((x) => questCard(x, false)).join('');
+      } else if (tab === 'daily') {
+        h += list.length ? list.map((x) => questCard(x, false)).join('') : '<p class="muted">No board quests taken.</p>';
+        const open = q.board.filter((x) => !x.accepted);
+        if (open.length) h += '<h4>On today\'s board (take them in a town)</h4>' + open.map((x) => '<div class="quest dim"><b>' + (x.bonus ? '★ ' : '') + esc(x.title) + '</b> <span class="muted">· ' + esc(ZONES[x.z].name) + '</span></div>').join('');
+        h += '<p class="muted">The board refreshes each day; unfinished quests leave with it, finished ones wait for you to claim them.</p>';
+      } else if (tab === 'guild') {
+        h += list.length ? list.map((x) => questCard(x, false)).join('') : '<p class="muted">No guild contracts. Members take them at a guild hall.</p>';
+        h += '<p class="muted">Finished contracts are handed in at any guild hall.</p>';
+      } else {
+        h += list.map((x) => questCard(x, false)).join('');
+        if (t.help) h += '<div class="quest"><div class="qt"><b>Farmer\'s request</b></div><div class="qd">Kill the next ' + t.help.need + ' monsters you meet. Pays by itself when done.</div><div class="bar qbar"><i style="width:' + Math.min(100, t.help.have / t.help.need * 100) + '%"></i></div><div class="qr"><span class="muted">Reward: ' + fmt(t.help.xp) + ' XP · ' + fmt(t.help.gold) + 'g</span><span class="muted">' + t.help.have + ' / ' + t.help.need + '</span></div></div>';
+        if (t.offer) h += '<div class="quest"><div class="qt"><b>Travelling merchant</b></div><div class="qd">' + esc(t.offer.name) + ' for ' + fmt(t.offer.price) + 'g, until the next town.</div><div class="qr"><span></span><span><button class="btn small" data-qpass>Pass</button> <button class="btn small primary" data-qbuy' + (s.gold < t.offer.price ? ' disabled' : '') + '>Buy</button></span></div></div>';
+        if (!list.length && !t.help && !t.offer) h += '<p class="muted">Nothing here. Tavern friends\' jobs, side hunts, and requests and offers from people on the road show up here.</p>';
+      }
+      return h + '</div>';
     }
-    function bindQuests(p) { p.querySelectorAll('[data-claim]').forEach((b) => b.onclick = () => claim(b.dataset.claim)); }
+    // reopen(tab): draw the window again after something changes
+    function bindQuestWindow(p, reopen, tab) {
+      p.querySelectorAll('[data-qtab]').forEach((b) => b.onclick = () => reopen(b.dataset.qtab));
+      p.querySelectorAll('[data-claim]').forEach((b) => b.onclick = () => claim(b.dataset.claim, () => reopen(tab)));
+      const by = p.querySelector('[data-qbuy]'); if (by) by.onclick = () => { buyOffer(); api.dirty(); reopen(tab); };
+      const ps = p.querySelector('[data-qpass]'); if (ps) ps.onclick = () => { T().offer = null; api.dirty(); reopen(tab); };
+    }
+    // finished guild contracts, for the hand-in list at a hall
+    const guildDone = () => S().quests.log.filter((q) => q.guild && q.done && !q.claimed);
 
-    return { townCard, addShared, ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, panelQuests, bindQuests, allowed, makeQuest, randomType, zoneStage, ZONE_LEVEL,
+    return { townCard, addShared, ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, allowed, makeQuest, randomType, zoneStage, ZONE_LEVEL,
+      questWindow, bindQuestWindow, readyIn, claim, guildDone, questCard,
       here, townById, has, hear, addTime, toMorning, gameDay, timeText, askAround, buyMap, mapInfo, holdFor, spawnOf, event, groupOf, zoneTop, potionKey, checkDone, QUEST_ITEMS };
   };
 })(window);

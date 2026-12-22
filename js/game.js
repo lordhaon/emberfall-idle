@@ -576,7 +576,7 @@
     BF.on = true; BF.ctx = ctx; B.mode = 'boss';
     B.m = m; B.monHpShown = B.m.hp; B.heroHpShown = S.res.hp; B.queue = [];
     FX.setMonster(B.m); setPhase('fight');
-    BF.f = C.newFight(stats, S.res, B.m, { boss: !!B.m.boss, allies: Pt.allies() }); FX.setAllies(Pt.sceneList());
+    BF.f = C.newFight(stats, S.res, B.m, { boss: !!B.m.boss, allies: Pt.allies(), manual: true }); FX.setAllies(Pt.sceneList());
     BF.bonus = null; BF.reckless = false; BF.busy = true;
     $('idleui').style.display = 'none'; $('tabs').style.display = 'none'; $('app').classList.remove('collapsed'); $('bossui').classList.add('on');
     $('bosslog').innerHTML = '';
@@ -663,6 +663,10 @@
       const n = s.attacks > 1 ? s.attacks + ' attacks' : '1 attack';
       add(s.cls === 'rogue' && !s.offhand ? 'Steady Aim + Attack' : 'Attack', n + ', ' + R.diceText(s.dice, s.dmgBonus + (f.raging ? s.rageDmg : 0)) + (s.cls === 'rogue' && s.sneakDice && !s.offhand ? ' +' + s.sneakDice + 'd6 sneak' : '') + (s.offhand && !s.cantrips ? ' + off-hand' : ''), () => bossAct('attack'));
       if (s.cantrip) add('Fire Bolt', R.diceText(s.cantrip.dice, 0) + ' fire (High Elf)', () => bossAct('cantrip'));
+    }
+    if (s.ranged) {
+      const r = s.ranged, left = (res.ammo && res.ammo[r.ammo]) || 0;
+      add('Shoot: ' + r.name, (r.attacks > 1 ? r.attacks + ' shots, ' : '') + R.diceText(r.dice, r.dmgBonus) + ' · ' + left + ' ' + R.AMMO[r.ammo].name.toLowerCase(), () => bossAct('shoot'), { disabled: !left });
     }
     if (s.breath) add('Breath Weapon', res.breath ? R.diceText(s.breath.dice, 0) + ' ' + s.breath.dmg + ', ' + s.breath.save.toUpperCase() + ' save DC ' + s.breath.dc : 'used (short rest)', () => bossAct('breath'), { disabled: !res.breath });
     if (s.cls === 'fighter') {
@@ -751,7 +755,8 @@
     bb.style.display = t.hold ? '' : 'none';
     bb.classList.toggle('ready', !!t.hold);
     if (t.hold) bb.textContent = '⚔ ' + t.hold.m.name.toUpperCase() + ': CHOOSE';
-    tabDot('hero', !!S.pendingAsi || questReady());
+    tabDot('hero', !!S.pendingAsi);
+    questBadge();
 
   }
 
@@ -761,28 +766,46 @@
   }
   $('chips').onclick = (e) => { const c = e.target.closest('.chip'); if (c) toast(c.dataset.tip); };
   let tab = 'hero', heroSub = 'hero', lastPanel = '', tavernOpen = false, hallOpen = false, buffWas = '', viewId = 'hero';
-  const questReady = () => !!(S.quests && S.quests.log.some((q) => q.done && !q.claimed));
-  // the Hero tab holds three pages: the hero, gear and quests
+  // the 📜 badge on the scene: how many quests are ready to claim or hand in; tap for the quest window
+  let qTabNow = 'daily';
+  function questBadge() {
+    const n = S.quests ? Wd.readyIn() : 0, b = $('qbadge'), t = n ? String(n) : '';
+    if (b.dataset.n !== t) { b.dataset.n = t; b.querySelector('b').textContent = t; b.classList.toggle('ready', !!n); }
+  }
+  function openQuests(tabName) {
+    if (tabName) qTabNow = tabName;
+    else { const first = ['story', 'daily', 'guild', 'misc'].find((k) => Wd.readyIn(k)); if (first) qTabNow = first; }
+    modal(Wd.questWindow(qTabNow), [{ text: 'Close', primary: true }]);
+    Wd.bindQuestWindow($('modalBox'), openQuests, qTabNow);
+  }
+  $('qbadge').onclick = () => { if (S) openQuests(); };
+  // the Hero tab holds three pages: the hero, gear and bag (quests moved to the 📜 badge on the scene)
   function heroTabs() {
-    const subs = [['hero', 'Hero', S.pendingAsi], ['gear', 'Gear', false], ['bag', 'Bag', !S.food || !S.food.rations], ['quests', 'Quests', questReady()]];
+    if (heroSub === 'quests') heroSub = 'hero';
+    const subs = [['hero', 'Hero', S.pendingAsi], ['gear', 'Gear', false], ['bag', 'Bag', !S.food || !S.food.rations]];
     return '<div class="subtabs">' + subs.map(([k, n, dot]) => '<button data-sub="' + k + '"' + (k === heroSub ? ' class="on"' : '') + '>' + n + (dot ? ' <span class="sdot"></span>' : '') + '</button>').join('') + '</div>';
   }
 
   function renderPanel() {
     dirty = false;
     const p = $('panel');
-    const html = tab === 'hero' ? heroTabs() + (heroSub === 'gear' ? gearPanel() : heroSub === 'bag' ? bagPanel() : heroSub === 'quests' ? Wd.panelQuests() : V().isHero ? memberBar() + heroPanel() : memberBar() + compHeroPanel())
+    const html = tab === 'hero' ? heroTabs() + (heroSub === 'gear' ? gearPanel() : heroSub === 'bag' ? bagPanel() : V().isHero ? memberBar() + heroPanel() : memberBar() + compHeroPanel())
       : tab === 'party' ? Pt.panelHtml() : tab === 'map' ? (S.travel.at != null && hallOpen ? Pt.hallHtml() : tavernOpen && S.travel.at != null ? Tv.html() : (tavernOpen = hallOpen = false, Wd.panelMap())) : tab === 'shop' ? shopPanel() : tab === 'online' ? On.html() : menuPanel();
     if (html === lastPanel) return;
     lastPanel = html;
     p.innerHTML = html;
     bindPanel();
     p.querySelectorAll('[data-sub]').forEach((b) => b.onclick = () => { heroSub = b.dataset.sub; renderPanel(); });
-    if (tab === 'hero' && heroSub === 'quests') Wd.bindQuests(p);
     if (tab === 'map') { if (hallOpen) Pt.bindHall(p); else if (tavernOpen) Tv.bind(p); else Wd.bindMap(p); }
     if (tab === 'party') Pt.bindPanel(p);
     if (tab === 'online') On.bind(p);
   }
+  const avgRanged = (s) => {
+    const r = s.ranged; if (!r) return 0;
+    let t = (R.avgDice(r.dice, r.dmgBonus) + r.fireDice * 3.5) * r.attacks;
+    if (r.sneakDice) t += r.sneakDice * 3.5;
+    return Math.round(t * 10) / 10;
+  };
   const avgTurn = (s) => {
     let per = R.avgDice(s.dice, s.dmgBonus) + (s.fireDice ? s.fireDice * 3.5 : 0);
     let t = per * s.attacks;
@@ -820,7 +843,10 @@
       ...(s.offhand ? [['Off-hand', s.offhand.name + ': ' + sign(s.offhand.toHit) + ' to hit, ' + R.diceText(s.offhand.dice, s.offhand.dmgBonus) + ' ' + s.offhand.type + (s.cantrips ? ' (not with spells)' : ' (bonus action)')]] : []),
       [s.cls === 'wizard' ? 'Cantrips' : w.name, sign(s.toHit) + ' to hit, ' + R.diceText(s.dice.concat(s.fireDice ? [[s.fireDice, 6]] : []), s.dmgBonus) + (s.attacks > 1 ? ' × ' + s.attacks : '') + (s.cls === 'wizard' ? ' (Fire Bolt d10 / Ray of Frost d8)' : ' ' + w.type)],
       ['Average damage / turn', avgTurn(s) + (s.cls === 'rogue' && s.sneakDice ? ' (incl. ' + s.sneakDice + 'd6 Sneak Attack)' : '')],
+      ...(s.ranged ? [['Ranged: ' + s.ranged.name, sign(s.ranged.toHit) + ' to hit' + (s.ranged.archery ? ' (Archery +2)' : '') + ', ' + R.diceText(s.ranged.dice.concat(s.ranged.fireDice ? [[s.ranged.fireDice, 6]] : []), s.ranged.dmgBonus) + ' ' + s.ranged.type + (s.ranged.attacks > 1 ? ' × ' + s.ranged.attacks : '') + (s.ranged.loading ? ' (loading: one shot a turn)' : '') + ' · avg ' + avgRanged(s) + ' / turn<br><span class="muted">' + ((S.res.ammo && S.res.ammo[s.ranged.ammo]) || 0) + ' ' + R.AMMO[s.ranged.ammo].name.toLowerCase() + '. Each fight you shoot if it does more than ' + (s.cantrips ? 'your cantrips' : 'your ' + esc(s.weapon.name)) + '.</span>']] : []),
     ];
+    if (s.ranged && !s.ranged.proficient) rows.push(['', '<span style="color:var(--bad)">Not proficient with ' + s.ranged.name + ': no proficiency bonus to hit</span>']);
+    if (s.ranged && s.ranged.heavyDisadv) rows.push(['', '<span style="color:var(--bad)">Heavy ' + s.ranged.name + ': disadvantage for a small hero</span>']);
     if (s.cls !== 'wizard' && !w.proficient) rows.push(['', '<span style="color:var(--bad)">Not proficient with ' + w.name + ': no proficiency bonus to hit</span>']);
     if (s.heavyDisadv) rows.push(['', '<span style="color:var(--bad)">Heavy weapon: disadvantage for a small hero</span>']);
     if (s.cls === 'rogue' && !s.sneakDice) rows.push(['', '<span style="color:var(--bad)">Sneak Attack needs a finesse weapon</span>']);
@@ -851,6 +877,7 @@
   }
 
   function itemIcon(it, slot) {
+    if (!it && slot === 'ranged') return FX.weaponIcon('shortbow', 0, 32);
     slot = it ? it.slot : R.POS_KIND[slot] || slot;
     if (slot === 'weapon') return FX.weaponIcon(it ? it.base : 'longsword', it ? it.rarity : 0, 32);
     if (slot === 'offhand') return FX.weaponIcon('shield', it ? it.rarity : 0, 32);
@@ -864,7 +891,7 @@
   // the hero's numbers if this item were worn instead of what is in its slot
   // where it would go: the first empty place it fits, else the first
   const posOf = (it) => R.SLOTS.find((k) => V().equip[k] === it);
-  const defaultPos = (it, v) => { v = v || V(); const ps = R.posFor(it); return it.slot === 'weapon' ? 'weapon' : ps.find((k) => !v.equip[k]) || ps[0]; };
+  const defaultPos = (it, v) => { v = v || V(); const ps = R.posFor(it); return it.slot === 'weapon' ? ps[0] : ps.find((k) => !v.equip[k]) || ps[0]; };
   function withItem(it, pos, v) {
     v = v || V();
     const eq = Object.assign({}, v.equip); eq[pos || defaultPos(it, v)] = it;
@@ -913,6 +940,7 @@
   }
   function compareKeys(a, b) {
     return [['AC', a.ac, b.ac], ['To hit', a.toHit, b.toHit], ['Dmg/turn', avgTurn(a), avgTurn(b)], ['Max HP', a.maxHp, b.maxHp]]
+      .concat(a.ranged || b.ranged ? [['Ranged to hit', a.ranged ? a.ranged.toHit : 0, b.ranged ? b.ranged.toHit : 0], ['Ranged/turn', avgRanged(a), avgRanged(b)]] : [])
       .concat(a.cls === 'wizard' ? [['Spell DC', a.spellDC, b.spellDC]] : []);
   }
   function isUpgrade(it, v) {
@@ -928,6 +956,8 @@
       const p = [];
       if (R.wHas(w, 'f')) p.push('finesse'); if (R.wHas(w, 'l')) p.push('light'); if (R.wHas(w, 'h')) p.push('heavy'); if (R.wHas(w, '2')) p.push('two-handed');
       if (w.vd) p.push('versatile (1d' + w.vd[1] + ' two-handed)');
+      if (R.wHas(w, 'r')) p.unshift('ranged, ' + R.AMMO[w.ammo].name.toLowerCase()); if (R.wHas(w, 'o')) p.push('loading');
+      if (R.wHas(w, 't')) p.push('thrown (from the Ranged slot, uses ' + R.AMMO[w.ammo].name.toLowerCase() + ')');
       return w.name + ': 1d' + w.dice[1] + (w.dice[0] > 1 ? ' ×' + w.dice[0] : '').replace('1d6 ×2', '2d6') + ' ' + w.type + (p.length ? ', ' + p.join(', ') : '') + ' · ' + w.cat;
     }
     if (it.slot === 'armor') { const a = R.ARMOR[it.base]; return a ? a.name + ': ' + a.kind + ', AC ' + a.base + (a.kind === 'light' ? ' + DEX' : a.kind === 'medium' ? ' + DEX (max 2)' : '') : ''; }
@@ -971,7 +1001,8 @@
     h += '<p class="muted">✕ = your class can\'t use it.</p>';
     const c = Pt.comp();
     const pots = R.POTIONS.filter((p) => S.res.potions[p.key]).map((p) => '<div class="row"><span><img class="coin" src="' + SP.url('i_potion', 2) + '"> ' + p.name + ' ×' + S.res.potions[p.key] + '<br><span class="muted">' + R.diceText(p.dice, p.bonus) + ' HP, drunk in a fight when you need it</span></span>' + (c ? '<button class="btn small" data-givepot="' + p.key + '">Give ' + esc(c.name) + ' 1</button>' : '') + '</div>').join('');
-    h += Bg.consumablesHtml(pots || '<p class="muted">No potions. The Shop sells them.</p>');
+    const ammo = Object.keys(R.AMMO).filter((k) => S.res.ammo && S.res.ammo[k] > 0).map((k) => '<div class="row"><span>🏹 ' + R.AMMO[k].name + ' ×' + S.res.ammo[k] + '</span>' + (c && c.src !== 'friend' ? '<button class="btn small" data-giveammo="' + k + '">Give ' + esc(c.name) + ' ' + Math.min(R.AMMO_BUNDLE, S.res.ammo[k]) + '</button>' : '') + '</div>').join('');
+    h += Bg.consumablesHtml((pots || '<p class="muted">No potions. The Shop sells them.</p>') + (ammo ? '<h4>Ammunition</h4>' + ammo : ''));
     const qi = S.quests.log.filter((q) => q.kind === 'collect' && q.accepted && !q.claimed).map((q) => [q.title.replace('Collect: ', ''), Math.min(q.have, q.need), q.need]);
     h += Bg.questItemsHtml(qi);
     h += partsHtml();
@@ -989,6 +1020,8 @@
     const sorted = c.bag.map((it, i) => [it, i]).sort((a, b) => b[0].rarity - a[0].rarity);
     h += '<h3>Gear (' + c.bag.length + ')</h3><div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">No gear. Tap gear in your own bag to give it to them.</p>') + '</div>';
     h += '<h4>Potions</h4>' + (R.POTIONS.filter((p) => c.res.potions[p.key]).map((p) => '<div class="row"><span>' + p.name + ' ×' + c.res.potions[p.key] + '<br><span class="muted">they drink one when hurt in a fight</span></span><button class="btn small" data-takepot="' + p.key + '">Take 1</button></div>').join('') || '<p class="muted">None. Give them some from your bag.</p>');
+    const am = Object.keys(R.AMMO).filter((k) => c.res.ammo && c.res.ammo[k] > 0);
+    h += '<h4>Ammunition</h4>' + (am.map((k) => '<div class="row"><span>🏹 ' + R.AMMO[k].name + ' ×' + c.res.ammo[k] + '</span><button class="btn small" data-takeammo="' + k + '">Take ' + Math.min(R.AMMO_BUNDLE, c.res.ammo[k]) + '</button></div>').join('') || '<p class="muted">None. Give them some from your bag.</p>');
     void v;
     return h;
   }
@@ -1022,8 +1055,9 @@
         h += swapHtml(it);
         if (it.slot === 'weapon') {
           if (!R.weaponProficient(V().cls, it.base) && V().cls !== 'wizard') h += '<p style="color:var(--bad)">Not proficient: no proficiency bonus to hit.</p>';
-          if (R.WEAPONS[it.base] && R.wHas(R.WEAPONS[it.base], '2') && V().equip.offhand) h += '<p class="muted">Two-handed: your ' + (V().equip.offhand.slot === 'weapon' ? 'off-hand weapon' : 'shield') + ' won\'t count while you use it.</p>';
-          if (R.posFor(it).length > 1) h += '<p class="muted">Light: it can go in your off-hand for an extra attack each turn (5e two-weapon fighting: a bonus action, no ability modifier to its damage). The numbers above are for your main hand.</p>';
+          if (R.WEAPONS[it.base] && R.wHas(R.WEAPONS[it.base], '2') && V().equip.offhand && !R.isRanged(it.base)) h += '<p class="muted">Two-handed: your ' + (V().equip.offhand.slot === 'weapon' ? 'off-hand weapon' : 'shield') + ' won\'t count while you use it.</p>';
+          if (R.isRanged(it.base) || R.canThrow(it.base)) h += '<p class="muted">' + (R.isRanged(it.base) ? 'Goes in the Ranged slot' : 'Can go in the Ranged slot to be thrown') + ': each fight you shoot if it does more against that monster than your melee attack, while you have ' + R.AMMO[R.WEAPONS[it.base].ammo].name.toLowerCase() + '. Half of what you use is picked up after a won fight. Boss fights get a Shoot button.</p>';
+          if (R.posFor(it).indexOf('offhand') >= 0) h += '<p class="muted">Light: it can go in your off-hand for an extra attack each turn (5e two-weapon fighting: a bonus action, no ability modifier to its damage). The numbers above are for your main hand.</p>';
         }
         if (it.slot === 'offhand' && V().equip.weapon && R.WEAPONS[V().equip.weapon.base] && R.wHas(R.WEAPONS[V().equip.weapon.base], '2')) h += '<p class="muted">Your weapon is two-handed: the shield won\'t count until you switch.</p>';
       }
@@ -1116,6 +1150,15 @@
         '<span style="display:flex;gap:4px"><button class="btn small" data-pot="' + p.key + '" data-n="1"' + (S.gold < p.price ? ' disabled' : '') + '>' + fmt(p.price) + 'g</button>' +
         '<button class="btn small" data-pot="' + p.key + '" data-n="5"' + (S.gold < p.price * 5 ? ' disabled' : '') + '>×5</button></span></div>';
     }
+    // ammunition: bundles of 20 (5e prices); what your Ranged slot (or your companion's) uses is listed first
+    const uses = [stats.ranged, Pt.comp() && Pt.statsOf(Pt.comp()).ranged].filter(Boolean).map((r) => r.ammo);
+    h += '<h3>Ammunition <span class="muted">· bundles of ' + R.AMMO_BUNDLE + '</span></h3>';
+    for (const k of Object.keys(R.AMMO).sort((a, b) => (uses.indexOf(b) >= 0) - (uses.indexOf(a) >= 0))) {
+      const A = R.AMMO[k], n = (S.res.ammo && S.res.ammo[k]) || 0;
+      h += '<div class="row"><span>' + A.name + ' <span class="muted">have ' + n + (uses.indexOf(k) >= 0 ? ' · in use' : '') + '</span></span>' +
+        '<span style="display:flex;gap:4px"><button class="btn small" data-ammo="' + k + '" data-n="1"' + (S.gold < A.price ? ' disabled' : '') + '>' + fmt(A.price) + 'g</button>' +
+        '<button class="btn small" data-ammo="' + k + '" data-n="5"' + (S.gold < A.price * 5 ? ' disabled' : '') + '>×5</button></span></div>';
+    }
     h += '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px"><h3>Gear</h3><button class="btn small" data-restock' + (S.gold < restockCost() ? ' disabled' : '') + '>Restock ' + fmt(restockCost()) + 'g</button></div>';
     S.shop.items.forEach((it, i) => {
       h += '<div class="row"><span style="display:flex;gap:8px;align-items:center;cursor:pointer" data-shopitem="' + i + '"><span style="width:36px;flex:none">' + cellHtml(it, '', null, HERO_VIEW) + '</span><span>' + rarSpan(it) + '<br><span class="muted">' + propsText(it) + '</span></span></span>' +
@@ -1168,6 +1211,16 @@
       if (give ? Pt.bagUsed(c) >= Pt.BAG_SLOTS && !(to[k] % 20) : Bg.full() && !(to[k] % 20)) { toast('No room'); return; }
       from[k]--; to[k] = (to[k] || 0) + 1; sfx('equip'); dirty = true; save();
     });
+    // ammunition moves between you and your companion a bundle at a time
+    p.querySelectorAll('[data-giveammo],[data-takeammo]').forEach((b) => b.onclick = () => {
+      const give = !!b.dataset.giveammo, k = b.dataset.giveammo || b.dataset.takeammo, c = give ? Pt.comp() : viewed(); if (!c || c.src === 'friend') return;
+      const from = give ? S.res : c.res, to = give ? c.res : S.res;
+      const n = Math.min(R.AMMO_BUNDLE, (from.ammo && from.ammo[k]) || 0); if (!n) return;
+      to.ammo = to.ammo || {};
+      const fits = give ? Pt.bagUsed(c) < Pt.BAG_SLOTS || (to.ammo[k] || 0) % R.AMMO_BUNDLE : !Bg.full() || (to.ammo[k] || 0) % R.AMMO_BUNDLE;
+      if (!fits) { toast('No room'); return; }
+      from.ammo[k] -= n; to.ammo[k] = (to.ammo[k] || 0) + n; sfx('equip'); dirty = true; save();
+    });
     const sa = p.querySelector('[data-sellall]'); if (sa) sa.onclick = () => {
       let g = 0; S.bag = S.bag.filter((it) => { if (it.rarity === 0) { g += it.value; return false; } return true; });
       if (g) toast('Sold commons for ' + g + 'g'); S.gold += g; dirty = true;
@@ -1179,6 +1232,11 @@
       sfx('buy'); S.gold -= pt.price * n; S.res.potions[pt.key] = (S.res.potions[pt.key] || 0) + n; dirty = true;
     });
     p.querySelectorAll('[data-buy]').forEach((b) => b.onclick = () => buyItem(+b.dataset.buy));
+    p.querySelectorAll('[data-ammo]').forEach((b) => b.onclick = () => {
+      const k = b.dataset.ammo, n = +b.dataset.n, A = R.AMMO[k];
+      if (!A || S.gold < A.price * n) return;
+      sfx('buy'); S.gold -= A.price * n; S.res.ammo = S.res.ammo || {}; S.res.ammo[k] = (S.res.ammo[k] || 0) + n * R.AMMO_BUNDLE; dirty = true;
+    });
     p.querySelectorAll('[data-shopitem]').forEach((b) => b.onclick = () => shopItemModal(+b.dataset.shopitem));
     const rk = p.querySelector('[data-restock]'); if (rk) rk.onclick = () => { if (S.gold >= restockCost()) { S.gold -= restockCost(); restockShop(); } };
     p.querySelectorAll('[data-set]').forEach((c) => c.onchange = () => { S.settings[c.dataset.set] = c.checked; applySound(); save(); });

@@ -111,11 +111,12 @@
   // ---------- weapons (5e) ----------
   // dice; type; props: f finesse, l light, h heavy, 2 two-handed, v versatile (vd = its two-handed die); cat: simple/martial
   R.WEAPONS = {
-    dagger: { name: 'Dagger', dice: [1, 4], type: 'piercing', props: 'fl', cat: 'simple' },
+    dagger: { name: 'Dagger', dice: [1, 4], type: 'piercing', props: 'flt', cat: 'simple', ammo: 'dagger' },
     quarterstaff: { name: 'Quarterstaff', dice: [1, 6], vd: [1, 8], type: 'bludgeoning', props: 'v', cat: 'simple' },
     mace: { name: 'Mace', dice: [1, 6], type: 'bludgeoning', props: '', cat: 'simple' },
-    handaxe: { name: 'Handaxe', dice: [1, 6], type: 'slashing', props: 'l', cat: 'simple' },
-    spear: { name: 'Spear', dice: [1, 6], vd: [1, 8], type: 'piercing', props: 'v', cat: 'simple' },
+    handaxe: { name: 'Handaxe', dice: [1, 6], type: 'slashing', props: 'lt', cat: 'simple', ammo: 'handaxe' },
+    spear: { name: 'Spear', dice: [1, 6], vd: [1, 8], type: 'piercing', props: 'vt', cat: 'simple', ammo: 'spear' },
+    javelin: { name: 'Javelin', dice: [1, 6], type: 'piercing', props: 't', cat: 'simple', ammo: 'javelin' },
     shortsword: { name: 'Shortsword', dice: [1, 6], type: 'piercing', props: 'fl', cat: 'martial' },
     scimitar: { name: 'Scimitar', dice: [1, 6], type: 'slashing', props: 'fl', cat: 'martial' },
     rapier: { name: 'Rapier', dice: [1, 8], type: 'piercing', props: 'f', cat: 'martial' },
@@ -125,7 +126,24 @@
     greatsword: { name: 'Greatsword', dice: [2, 6], type: 'slashing', props: 'h2', cat: 'martial' },
     greataxe: { name: 'Greataxe', dice: [1, 12], type: 'slashing', props: 'h2', cat: 'martial' },
     maul: { name: 'Maul', dice: [2, 6], type: 'bludgeoning', props: 'h2', cat: 'martial' },
+    // ranged weapons (5e PHB): they go in the Ranged slot only. r = ranged (ammunition), o = loading (one shot per action)
+    shortbow: { name: 'Shortbow', dice: [1, 6], type: 'piercing', props: 'r2', cat: 'simple', ammo: 'arrow' },
+    longbow: { name: 'Longbow', dice: [1, 8], type: 'piercing', props: 'rh2', cat: 'martial', ammo: 'arrow' },
+    handxbow: { name: 'Hand Crossbow', dice: [1, 6], type: 'piercing', props: 'ro', cat: 'martial', ammo: 'bolt' },
+    lightxbow: { name: 'Light Crossbow', dice: [1, 8], type: 'piercing', props: 'r2o', cat: 'simple', ammo: 'bolt' },
+    heavyxbow: { name: 'Heavy Crossbow', dice: [1, 10], type: 'piercing', props: 'rh2o', cat: 'martial', ammo: 'bolt' },
+    sling: { name: 'Sling', dice: [1, 4], type: 'bludgeoning', props: 'r', cat: 'simple', ammo: 'bullet' },
+    dart: { name: 'Darts', dice: [1, 4], type: 'piercing', props: 'rf', cat: 'simple', ammo: 'dart' },
   };
+  // ammunition, and the supply a thrown weapon in the Ranged slot throws from (the user's picks 2026-12-22: tracked,
+  // bought in bundles, half recovered after a fight). Prices are 5e PHB prices for a bundle of 20, rounded up to 1 gold.
+  R.AMMO = {
+    arrow: { name: 'Arrows', price: 1 }, bolt: { name: 'Crossbow bolts', price: 1 }, bullet: { name: 'Sling bullets', price: 1 }, dart: { name: 'Darts', price: 1 },
+    javelin: { name: 'Javelins', price: 10 }, spear: { name: 'Throwing spears', price: 20 }, dagger: { name: 'Throwing daggers', price: 40 }, handaxe: { name: 'Throwing axes', price: 100 },
+  };
+  R.AMMO_BUNDLE = 20;
+  R.isRanged = (key) => !!R.WEAPONS[key] && R.wHas(R.WEAPONS[key], 'r');
+  R.canThrow = (key) => !!R.WEAPONS[key] && R.wHas(R.WEAPONS[key], 't');
   R.UNARMED = { name: 'Unarmed strike', dice: [1, 1], type: 'bludgeoning', props: '', cat: 'simple' };
   R.wHas = (w, p) => w.props.indexOf(p) >= 0;
 
@@ -152,13 +170,13 @@
     },
     rogue: {
       name: 'Rogue', hd: 8, primary: 'dex', saves: ['dex', 'int'], suggest: ['dex', 'con', 'int', 'wis', 'cha', 'str'],
-      weapons: ['simple', 'longsword', 'rapier', 'shortsword'], armor: ['light'], shield: false,
+      weapons: ['simple', 'longsword', 'rapier', 'shortsword', 'handxbow'], armor: ['light'], shield: false,
       start: { weapon: 'rapier', armor: 'leather' },
       blurb: 'd8. Light armor. Steady Aim for advantage, Sneak Attack with finesse weapons, Uncanny Dodge from level 5.',
     },
     wizard: {
       name: 'Wizard', hd: 6, primary: 'int', saves: ['int', 'wis'], suggest: ['int', 'con', 'dex', 'wis', 'cha', 'str'],
-      weapons: ['dagger', 'quarterstaff'], armor: [], shield: false,
+      weapons: ['dagger', 'quarterstaff', 'dart', 'sling', 'lightxbow'], armor: [], shield: false,
       start: { weapon: 'quarterstaff' },
       blurb: 'd6. No armor (Mage Armor). Fire Bolt at will; spell slots for Magic Missile, Scorching Ray, Fireball and Shield.',
     },
@@ -274,6 +292,19 @@
       s.rageUses = R.rageUses(L); s.rageDmg = R.rageDamage(L);
       s.reckless = L >= 2;
       s.brutal = L >= 17 ? 3 : L >= 13 ? 2 : L >= 9 ? 1 : 0;
+    }
+    // the Ranged slot (the user's design 2026-12-22): ammunition weapons use DEX; a thrown weapon the ability its melee
+    // attack would use (STR, or DEX if finesse and higher). Loading: one shot per action. Fighters get Archery: +2 to hit.
+    const rIt = eq.ranged, RW = rIt && R.WEAPONS[rIt.base];
+    if (RW) {
+      const shot = R.wHas(RW, 'r'), rAb = shot ? 'dex' : R.wHas(RW, 'f') && m.dex > m.str ? 'dex' : 'str', rMagic = rIt.props.magic || 0;
+      const rProf = R.weaponProficient(hero.cls, rIt.base);
+      s.ranged = { key: rIt.base, name: RW.name, type: RW.type, ammo: RW.ammo, atkAbility: rAb, thrown: !shot,
+        toHit: m[rAb] + (rProf ? prof : 0) + rMagic + (hero.cls === 'fighter' ? 2 : 0), proficient: rProf, archery: hero.cls === 'fighter',
+        dice: [[RW.dice[0], RW.dice[1]]], dmgBonus: m[rAb] + rMagic, fireDice: rIt.props.fire || 0, magic: rMagic > 0 || !!rIt.props.fire,
+        attacks: R.wHas(RW, 'o') ? 1 : s.attacks, loading: R.wHas(RW, 'o'),
+        sneakDice: hero.cls === 'rogue' ? Math.ceil(L / 2) : 0,                // Sneak Attack works with any ranged weapon
+        heavyDisadv: R.RACES[race].size === 'small' && R.wHas(RW, 'h') };
     }
     if (traits.cantrip && hero.cls !== 'wizard') s.cantrip = { toHit: m.int + prof, dice: [[R.cantripDice(L), 10]] };
     if (traits.breath) s.breath = { dice: [[L >= 16 ? 5 : L >= 11 ? 4 : L >= 6 ? 3 : 2, 6]], dc: 8 + m.con + prof, dmg: traits.breathDmg, save: traits.breathSave };
@@ -461,16 +492,25 @@
   ];
   // R.SLOTS: the places on the body gear is worn (S.equip keys). R.ITEM_KINDS: what an item is (item.slot).
   // Two rings and two earrings share a kind; the off-hand takes a shield or, 5e two-weapon fighting, a light weapon.
-  R.SLOTS = ['weapon', 'offhand', 'helm', 'earring1', 'earring2', 'amulet', 'armor', 'shirt', 'gloves', 'ring1', 'ring2', 'legs', 'pants', 'boots'];
+  R.SLOTS = ['weapon', 'offhand', 'ranged', 'helm', 'earring1', 'earring2', 'amulet', 'armor', 'shirt', 'gloves', 'ring1', 'ring2', 'legs', 'pants', 'boots'];
   R.ITEM_KINDS = ['weapon', 'offhand', 'helm', 'armor', 'boots', 'ring', 'amulet', 'gloves', 'legs', 'earring', 'shirt', 'pants'];
   R.POS_KIND = { ring1: 'ring', ring2: 'ring', earring1: 'earring', earring2: 'earring' };
-  R.POS_NAMES = { weapon: 'Main hand', offhand: 'Off-hand', helm: 'Helm', earring1: 'Earring', earring2: 'Earring', amulet: 'Amulet', armor: 'Armor', shirt: 'Shirt',
+  R.POS_NAMES = { weapon: 'Main hand', offhand: 'Off-hand', ranged: 'Ranged', helm: 'Helm', earring1: 'Earring', earring2: 'Earring', amulet: 'Amulet', armor: 'Armor', shirt: 'Shirt',
     gloves: 'Gauntlets', ring1: 'Ring', ring2: 'Ring', legs: 'Leggings', pants: 'Pants', boots: 'Boots' };
   R.SLOT_NAMES = { weapon: 'Weapon', offhand: 'Shield', helm: 'Helm', armor: 'Armor', boots: 'Boots', ring: 'Ring', amulet: 'Amulet',
     gloves: 'Gauntlets', legs: 'Leggings', earring: 'Earring', shirt: 'Shirt', pants: 'Pants' };
   // where an item can be worn
-  R.posFor = (it) => it.slot === 'ring' ? ['ring1', 'ring2'] : it.slot === 'earring' ? ['earring1', 'earring2']
-    : it.slot === 'weapon' && R.WEAPONS[it.base] && R.wHas(R.WEAPONS[it.base], 'l') ? ['weapon', 'offhand'] : [it.slot];
+  // weapons: a bow, crossbow, sling or darts only in the Ranged slot; a thrown weapon (dagger, handaxe, spear, javelin) in
+  // the hands or the Ranged slot
+  R.posFor = (it) => {
+    if (it.slot === 'ring') return ['ring1', 'ring2'];
+    if (it.slot === 'earring') return ['earring1', 'earring2'];
+    if (it.slot !== 'weapon' || !R.WEAPONS[it.base]) return [it.slot];
+    if (R.isRanged(it.base)) return ['ranged'];
+    const out = R.wHas(R.WEAPONS[it.base], 'l') ? ['weapon', 'offhand'] : ['weapon'];
+    if (R.canThrow(it.base)) out.push('ranged');
+    return out;
+  };
   // a weapon in the off-hand: 5e two-weapon fighting wants both weapons Light
   R.offhandWhy = (main, it) => {
     if (!R.wHas(R.WEAPONS[it.base], 'l')) return 'Only a light weapon fits the off-hand';

@@ -54,6 +54,10 @@
       // the party: a companion (and escorts, who don't fight) beside the hero. Each has its own s, res and turn state
       allies: (opts.allies || []).map((a) => ({ key: a.key, name: a.name, s: a.s, res: a.res, noAct: !!a.noAct, weight: a.weight || 1, st: {} })),
     };
+    // ranged or melee, chosen once for the fight by what does more against this monster (the user's pick 2026-12-22).
+    // opts.manual: the hero picks each action (boss fights: Attack or Shoot)
+    f.ranged = !opts.manual && C.prefersRanged(s, res, monster);
+    for (const a of f.allies) a.st.ranged = !a.noAct && C.prefersRanged(a.s, a.res, monster);
     // 5e initiative: everyone who fights rolls d20 + DEX once; the order holds for the whole fight.
     // Ties: the higher DEX goes first; party before monster; the hero before companions.
     const mDex = monster.dex == null ? 1 : monster.dex;
@@ -88,10 +92,61 @@
         settle(f);
       }
     }
+    if (f.over && f.won && !f.ammoBack) recoverAmmo(f);
     if (++f.turn >= f.order.length) { f.turn = 0; f.round++; }
     C.skipDown(f);
     return key;
   };
+  // ---------- ranged weapons ----------
+  const hasAmmo = (s, res) => !!s.ranged && !!res.ammo && res.ammo[s.ranged.ammo] > 0;
+  C.hasAmmo = hasAmmo;
+  // the chance to hit and the damage after resistances, on average
+  function expHit(a, m, type, magic) {
+    let p = Math.max(0.05, Math.min(0.95, (21 - (m.ac - a.toHit)) / 20));
+    if (a.adv > 0) p = 1 - (1 - p) * (1 - p); else if (a.adv < 0) p *= p;
+    return { p, dmg: p * R.avgDice(a.dice.concat(a.extraDice || []), a.dmgBonus) * R.monsterTakes(m, 100, type, magic).n / 100 };
+  }
+  function rangedAttack(s) {
+    const r = s.ranged;
+    const a = { toHit: r.toHit, dice: r.dice.slice(), dmgBonus: r.dmgBonus, critMin: s.critMin, adv: 0, extraDice: r.fireDice ? [[r.fireDice, 6]] : [], extraCritDice: 0, lucky: !!s.traits.lucky };
+    let adv = s.cls === 'rogue' ? 1 : 0;                  // Steady Aim (no off-hand attack while shooting)
+    if (r.heavyDisadv) adv -= 1;
+    a.adv = Math.max(-1, Math.min(1, adv));
+    return a;
+  }
+  // average damage a turn, melee or ranged, against this monster
+  C.turnDamage = (s, res, m, ranged) => {
+    if (ranged) {
+      const a = rangedAttack(s), r = s.ranged, e = expHit(a, m, r.type, r.magic);
+      return e.dmg * r.attacks + (r.sneakDice && a.adv > 0 ? (1 - Math.pow(1 - e.p, r.attacks)) * r.sneakDice * 3.5 : 0);
+    }
+    if (s.cantrips) {
+      let best = 0;
+      for (const c of s.cantrips) best = Math.max(best, expHit({ toHit: s.toHit, dice: [[s.dice[0][0], c.die]], dmgBonus: s.dmgBonus, adv: 0 }, m, c.type, true).dmg);
+      return best;
+    }
+    const a = R.heroAttack(s, { raging: s.cls === 'barbarian' && (res.rage > 0), reckless: !!s.reckless });
+    const e = expHit(a, m, s.weapon.type, s.magicWeapon);
+    let t = e.dmg * s.attacks;
+    if (s.sneakDice && a.adv > 0) t += (1 - Math.pow(1 - e.p, s.attacks)) * s.sneakDice * 3.5;
+    if (s.offhand) t += expHit({ toHit: s.offhand.toHit, dice: s.offhand.dice, dmgBonus: s.offhand.dmgBonus, extraDice: s.offhand.fireDice ? [[s.offhand.fireDice, 6]] : [], adv: 0 }, m, s.offhand.type, s.offhand.magic).dmg;
+    return t;
+  };
+  C.prefersRanged = (s, res, m) => hasAmmo(s, res) && C.turnDamage(s, res, m, true) > C.turnDamage(s, res, m, false);
+  // after a won fight: half the ammunition spent is found again (5e)
+  function recoverAmmo(f) {
+    f.ammoBack = true;
+    const back = (spent, res, who) => {
+      if (!spent) return;
+      for (const k in spent) {
+        const n = Math.floor(spent[k] / 2); if (!n) continue;
+        res.ammo[k] = (res.ammo[k] || 0) + n;
+        ev(f, { t: 'note', who: 'hero', kind: 'ammo', text: who + ' ' + n + ' ' + R.AMMO[k].name.toLowerCase() + ' back (of ' + spent[k] + ')' });
+      }
+    };
+    back(f.spent, f.res, 'You pick');
+    for (const a of f.allies) back(a.st.spent, a.res, a.name + ' picks');
+  }
   // skip over companions who are down (they have no turn to show)
   C.skipDown = (f) => {
     for (let i = 0; i < f.order.length; i++) {
@@ -103,7 +158,7 @@
     }
   };
   // the per-fighter turn state that lives on the fight object
-  const ACTOR_STATE = ['raging', 'reckless', 'dodging', 'shieldUp', 'held', 'stunned', 'stunWhy', 'frightened', 'inspired'];
+  const ACTOR_STATE = ['raging', 'reckless', 'dodging', 'shieldUp', 'held', 'stunned', 'stunWhy', 'frightened', 'inspired', 'ranged', 'spent'];
   const up = (a) => a.res.hp > 0;
   // run fn as if this ally were the hero: the same rules, its own numbers; its events are tagged with its key
   function asAlly(f, a, fn) {
@@ -246,14 +301,15 @@
     }
     if (s.cls === 'barbarian') f.reckless = !!choice.reckless && s.reckless;
     const act = choice.action;
-    if (act === 'attack' || act === 'surgeAttack') {
-      doAttacks(f);
+    if (act === 'attack' || act === 'surgeAttack' || act === 'shoot') {
+      const shoot = act === 'shoot' || f.ranged;
+      const shot = doAttacks(f, shoot && hasAmmo(s, res));
       if (act === 'surgeAttack' && res.actionSurge > 0 && !m.dead) {
         res.actionSurge--;
         ev(f, { t: 'buff', who: 'hero', label: 'Action Surge!', text: 'Action Surge: another action' });
-        doAttacks(f);
+        doAttacks(f, shoot && hasAmmo(s, res));
       }
-      if (s.offhand && !s.cantrips && !bonusUsed && !m.dead) offAttack(f);
+      if (s.offhand && !s.cantrips && !bonusUsed && !shot && !m.dead) offAttack(f);
     } else if (act === 'potion') {
       const p = R.POTIONS.find((x) => x.key === choice.potion);
       if (p && (res.potions[p.key] || 0) > 0) {
@@ -312,9 +368,29 @@
     if (m.dead) killed(f);
   }
 
-  function doAttacks(f) {
-    const { s, m } = f;
+  // returns true if it shot (ranged); out of ammunition part way, the rest of the attacks are melee
+  function doAttacks(f, ranged, count) {
+    const { s, m, res } = f;
     let sneakUsed = false;
+    if (ranged) {
+      const r = s.ranged, k = r.ammo;
+      let i = 0;
+      for (; i < r.attacks && !m.dead; i++) {
+        if (!(res.ammo[k] > 0)) { ev(f, { t: 'note', who: 'hero', kind: 'ammo', text: 'Out of ' + R.AMMO[k].name.toLowerCase() + ': back to ' + (s.cantrips ? 'spells' : s.weapon.name) }); f.ranged = false; break; }
+        res.ammo[k]--; f.spent = f.spent || {}; f.spent[k] = (f.spent[k] || 0) + 1;
+        const a = rangedAttack(s);
+        if (f.inspired) a.adv = Math.sign(a.adv + 1);
+        if ((f.held && f.held.disadv) || f.frightened || s.exhausted3) a.adv = Math.sign(a.adv - 1);
+        const sneak = r.sneakDice && !sneakUsed && a.adv > 0;
+        if (sneak) a.extraDice.push([r.sneakDice, 6]);
+        const rr = R.attack(a, m.ac);
+        if (rr.hit && sneak) { sneakUsed = true; rr.sneak = true; }
+        const e = ev(f, { t: 'attack', who: 'hero', res: rr, ac: m.ac, label: r.name, fx: r.thrown ? 'throw' : 'arrow', weapon: r.key, ranged: true, dmgType: r.type });
+        if (rr.hit) e.took = hurtMonster(f, rr.dmg, r.type, r.magic, rr.crit);
+      }
+      if (i < r.attacks && !m.dead && !r.loading) doAttacks(f, false, r.attacks - i);
+      return true;
+    }
     let label = s.weapon.name, fx = s.cls === 'wizard' ? 'firebolt' : 'melee', type = s.weapon.type;
     if (s.cantrips) {
       // the cantrip that does most against this monster
@@ -325,7 +401,7 @@
       }
       label = best.name; fx = best.fx; type = best.type;
     }
-    for (let i = 0; i < s.attacks && !m.dead; i++) {
+    for (let i = 0; i < (count || s.attacks) && !m.dead; i++) {
       const a = R.heroAttack(s, f);
       if (f.inspired) a.adv = Math.sign((a.adv || 0) + 1);
       if ((f.held && f.held.disadv) || f.frightened || s.exhausted3) a.adv = Math.sign((a.adv || 0) - 1);

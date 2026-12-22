@@ -305,6 +305,14 @@ function heroStrike(info, onHit) {
     H.act = { kind: 'swing', sw, t: 0, dash, dur: 0.18 + (sw.te - sw.ts) * 0.75 + 0.2, onHit: done, fired: false };
     return;
   }
+  // a ranged weapon: an arrow, bolt or bullet (or a thrown weapon, with a higher arc) flies to the monster
+  if (kind === 'arrow' || kind === 'throw') {
+    H.act = { kind: 'cast', track: castTrack(H.who), t: 0, dur: 0.6, fireAt: 0.22, fired: false, fire: () => {
+      const a = hand(), b = monCenter();
+      bolt(iceLance, a, b, kind === 'throw' ? 260 : 400, { length: kind === 'throw' ? 9 : 16, light: 0.15, palette: PAL.grey, arc: kind === 'throw' ? 10 : 3 }, done);
+    } };
+    return;
+  }
   // spells: cast, then the bolt
   H.act = { kind: 'cast', track: castTrack(H.who), t: 0, dur: 0.9, fireAt: 0.3, fired: false, fire: () => {
     const a = hand(), b = monCenter();
@@ -657,7 +665,9 @@ function allyStrike(key, info, onHit) {
     if (onHit) onHit();
   };
   if (!a) { land(); return; }
-  if (info.fx && info.fx !== 'melee') {
+  if (info.fx === 'arrow' || info.fx === 'throw') {
+    a.act = { t: 0, dur: 0.5, reach: 3, hitAt: 0.15, fired: false, onHit: () => { const h = [a.x + 10, GROUND - 22], b = monCenter(); bolt(iceLance, h, b, info.fx === 'throw' ? 260 : 400, { length: info.fx === 'throw' ? 9 : 16, light: 0.15, palette: PAL.grey, arc: info.fx === 'throw' ? 10 : 3 }, land); } };
+  } else if (info.fx && info.fx !== 'melee') {
     a.act = { t: 0, dur: 0.5, reach: 3, hitAt: 0.15, fired: false, onHit: () => { const h = [a.x + 10, GROUND - 22], b = monCenter(); bolt(fireball, h, b, 240, { radius: 3, light: 0.8 }, land); } };
   } else a.act = { t: 0, dur: 0.5, reach: Math.max(0, M.x - a.x - 40), hitAt: 0.25, fired: false, onHit: land };
 }

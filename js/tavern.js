@@ -297,7 +297,7 @@
       h += btn('data-act="ask"', 'Ask around', 'CHA/INT · ' + (used(p.id, 'ask') ? 'done today' : tr >= FRIEND ? '2 hours, advantage' : '2 hours'), used(p.id, 'ask'));
       h += btn('data-act="drink"', 'Buy a drink', fmt(DRINK[z]) + 'g · ' + (used(p.id, 'drink') ? 'done today' : '+2'), used(p.id, 'drink') || g < DRINK[z]);
       h += btn('data-act="gift"', 'Gift', fmt(GIFT[z]) + 'g · ' + (used(p.id, 'gift') ? 'done today' : '+5'), used(p.id, 'gift') || g < GIFT[z]);
-      if (p.regular && tr >= FRIEND) h += pq ? btn('data-act="none"', 'Their quest', pq.done ? 'done: claim in Quests' : Math.min(pq.have, pq.need) + ' / ' + pq.need, true)
+      if (p.regular && tr >= FRIEND) h += pq ? btn('data-act="none"', 'Their quest', pq.done ? 'done: claim from 📜 Quests' : Math.min(pq.have, pq.need) + ' / ' + pq.need, true)
         : btn('data-act="quest"', 'Ask for work', used(p.id, 'quest') ? 'tomorrow' : 'a personal quest', used(p.id, 'quest'));
       h += '</div>';
       const extra = ROLES[p.role].extra;

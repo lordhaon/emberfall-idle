@@ -306,6 +306,26 @@ function blade(T, from, length, w, curve = 0) {
     for (let k = -wd; k <= wd + 0.01; k += 0.4) T(i, k + off, k < -w * 0.4 ? ST.hi : k > w * 0.4 ? ST.d : ST.a);
   }
 }
+const BOW_STRING = C('#e8e0cc'), FLETCH = C('#c8302a');
+// a bow: a curved wooden stave with a leather grip, strung (len: half its length)
+function bow(T, len) {
+  for (let i = -len; i <= len + 0.01; i += 0.4) {
+    const u = i / len, k = -(1 - u * u) * len * 0.34;
+    const grip = Math.abs(i) < 2;
+    T(i, k, grip ? ST.grip : ST.wood); T(i, k - 0.4, grip ? ST.gripD : ST.woodD); if (Math.abs(u) < 0.6) T(i, k - 0.8, grip ? ST.gripD : ST.woodD);
+    T(i, 0.6, BOW_STRING);
+  }
+}
+// a crossbow: a wooden stock with a steel bow across its front (len: stock length, w: half the bow's span)
+function xbow(T, len, w) {
+  haft(T, -len, len * 0.7, ST.wood, ST.woodD, 1.1);
+  const at = len * 0.45, back = at - w * 0.75;
+  // the steel bow across the front, nearly straight, and the string drawn back to the nut in a V
+  for (let k = -w; k <= w + 0.01; k += 0.4) { const u = k / w; T(at + u * u * 1.2, k, ST.a); T(at + u * u * 1.2 + 0.4, k, ST.d); }
+  for (let k = -w; k <= w + 0.01; k += 0.2) T(back + (at - back) * Math.abs(k) / w, k, BOW_STRING);
+  for (let i = back; i <= at + 3; i += 0.4) T(i, 0, ST.d, 1.2);   // a bolt in the groove
+  for (let i = -3; i <= -1; i += 0.4) T(i, 1.6, ST.d);           // the trigger
+}
 const haft = (T, from, to, a, d, r = 0.8) => { for (let i = from; i <= to; i += 0.4) for (let k = -r; k <= r + 0.01; k += 0.4) T(i, k, k > 0.1 ? d : a); };
 const guard = (T, at, w) => { for (let k = -w; k <= w; k += 0.4) (T(at, k, Math.abs(k) > w - 0.8 ? ST.goldD : ST.gold), T(at + 0.4, k, ST.goldD)); };
 // an axe head: a fan from the haft at i, blade edge out to k = -reach (toward the edge side)
@@ -341,6 +361,22 @@ const WEAPONS = {
   } },
   quarterstaff: { two: -8, draw(T) { haft(T, -16, 24, ST.wood, ST.woodD, 0.75); for (const e of [-16, 24]) for (let i = e - 1.2; i <= e + 1.2; i += 0.4) for (let k = -1; k <= 1; k += 0.4) T(i, k, ST.gold); } },
   spear: { two: -12, draw(T) { haft(T, -18, 36, ST.wood, ST.woodD, 0.5); blade(T, 36, 11, 2); for (let k = -2.4; k <= 2.4; k += 0.4) T(36, k, ST.goldD); } },
+  // ranged weapons (item pictures only: the hero is drawn with the main-hand weapon)
+  shortbow: { draw(T) { bow(T, 13); } },
+  longbow: { draw(T) { bow(T, 18); } },
+  handxbow: { draw(T) { xbow(T, 7, 6); } },
+  lightxbow: { draw(T) { xbow(T, 11, 8); } },
+  heavyxbow: { draw(T) { xbow(T, 14, 10); } },
+  sling: { draw(T) {
+    for (const s0 of [-1.6, 1.6]) for (let i = -12; i <= 4; i += 0.4) T(i, s0 * (i + 12) / 16, BOW_STRING);
+    for (let i = 3; i <= 8; i += 0.4) for (let k = -2.6; k <= 2.6; k += 0.4) if (Math.hypot((i - 5.5) / 2.6, k / 2.6) <= 1) T(i, k, k > 0.8 ? ST.woodD : ST.grip);
+  } },
+  dart: { draw(T) {
+    for (let i = -7; i <= 6; i += 0.4) T(i, 0, ST.d);
+    blade(T, 6, 4, 0.9);
+    for (let i = -8; i <= -4; i += 0.4) for (const k of [-1.2, -0.8, 0.8, 1.2]) T(i, k * (1 - (i + 8) / 8), FLETCH);
+  } },
+  javelin: { draw(T) { haft(T, -14, 22, ST.wood, ST.woodD, 0.45); blade(T, 22, 7, 1.4); } },
   claws: { draw(T) { for (const q0 of [-2.4, 0, 2.4]) for (let i = 2; i <= 8; i += 0.4) { const u = (i - 2) / 6, k = q0 + u * u * 1.8; T(i, k, u > 0.55 ? ST.hi : ST.a); } } },
   // a shield on the far arm: an upright oval facing the viewer, held at the fist (axis is up, side is across)
   shield: { across: true, draw(T, q) {

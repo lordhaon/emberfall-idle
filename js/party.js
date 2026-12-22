@@ -127,7 +127,7 @@
       if (!h || !R.CLASSES[h.cls] || !R.RACES[h.race]) return false;   // (a new hero under the same tag counts too)
       const before = statsOf(c);
       const equip = {};
-      for (const pos in h.equip) equip[pos] = Object.assign({}, h.equip[pos], { lent: true });
+      for (const pos in h.equip) if (pos !== 'ranged') equip[pos] = Object.assign({}, h.equip[pos], { lent: true });   // borrowed heroes fight in melee (the user's pick 2026-12-22)
       Object.assign(c, { name: h.name || c.name, cls: h.cls, race: h.race, sub: h.sub, scores: Object.assign({}, h.scores), equip, level: h.level, asi: h.asi });
       const after = statsOf(c);
       if (c.res.hp > C.maxHp(after, c.res)) c.res.hp = C.maxHp(after, c.res);
@@ -160,7 +160,7 @@
       if (same) sendHome(same, '', true);
       if (p.friends.length >= MAX_FRIENDS) return false;
       const equip = {};
-      for (const pos in hero.equip) equip[pos] = Object.assign({}, hero.equip[pos], { lent: true });
+      for (const pos in hero.equip) if (pos !== 'ranged') equip[pos] = Object.assign({}, hero.equip[pos], { lent: true });
       const c = { id: 'f:' + borrow.id, bid: borrow.id, name: hero.name, cls: hero.cls, race: hero.race, sub: hero.sub, scores: Object.assign({}, hero.scores), equip, bag: [],
         res: { hp: 1, potions: { healing: 2 }, fightsSinceRest: 0 }, src: 'friend', from: null, rel: 50,
         terms: { kind: 'friend', pct: pct || 5, tag: borrow.tag }, strikes: 0, refuse: false, owed: 0, purse: 0, joined: today(), kept: today(),
@@ -356,7 +356,7 @@
       const sub = c.race === 'dragonborn' && R.RACES.dragonborn.sub[c.sub];
       return { race: c.race, sub: c.sub, cls: c.cls, scale: sub ? sub.color : undefined, gear: g };
     }
-    const bagUsed = (c) => c.bag.length + Object.values(c.res.potions || {}).reduce((a, n) => a + Math.ceil((n || 0) / STACK), 0);
+    const bagUsed = (c) => c.bag.length + [c.res.potions, c.res.ammo].reduce((t, o) => t + Object.values(o || {}).reduce((a, n) => a + Math.ceil((n || 0) / STACK), 0), 0);
 
     // ---------- where companions and escorts come from ----------
     // tavern: a regular or visitor at Friend or better may ask after a good talk
@@ -444,7 +444,8 @@
       }
       const next = RANKS[rk + 1];
       h += '<div class="restbox">Rank <b>' + RANKS[rk][1] + '</b> · ' + g.pts + ' points' + (next ? ' · ' + (next[0] - g.pts) + ' more for ' + next[1] : '') + '<br><span class="muted">' + (PERKS.slice(1, rk + 1).join(' · ') || 'No perks yet: Iron rank brings the first.') + '</span></div>';
-      const b = board();
+      const b = board(), fin = Wd.guildDone();
+      if (fin.length) h += '<h4>Hand in</h4>' + fin.map((q) => Wd.questCard(q, false)).join('');   // finished contracts are claimed here
       h += '<h4>Contracts</h4>';
       b.contracts.forEach((k, i) => {
         if (k.q) h += '<div class="row"><span>' + esc(k.q.title) + '<br><span class="muted">' + esc(k.q.text) + ' · ' + fmt(k.q.reward.gold) + 'g, +' + (rk >= 4 ? 4 : 2) + ' pts</span></span>' + (k.taken ? '<span class="muted">taken</span>' : '<button class="btn small" data-gtake="' + i + '">Take</button>') + '</div>';
@@ -476,6 +477,7 @@
     function bindHall(p) {
       const s = S(), g = s.guild;
       const lv = p.querySelector('[data-hleave]'); if (lv) lv.onclick = () => api.closeHall();
+      p.querySelectorAll('[data-claim]').forEach((b) => b.onclick = () => Wd.claim(b.dataset.claim, () => api.dirty()));
       const mp = p.querySelector('[data-gmap]'); if (mp) mp.onclick = () => { Wd.buyMap(); api.dirty(); };
       const j = p.querySelector('[data-gjoin]'); if (j) j.onclick = () => { g.joined = true; say('You sign the ledger of ' + GUILD + '. Copper rank.', 'g'); sfx('quest'); api.dirty(); api.save(); };
       p.querySelectorAll('[data-gtake]').forEach((btn) => btn.onclick = () => {
