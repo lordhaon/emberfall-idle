@@ -128,7 +128,7 @@
       if (!h || !R.CLASSES[h.cls] || !R.RACES[h.race]) return false;   // (a new hero under the same tag counts too)
       const before = statsOf(c);
       const equip = {}, aside = {};
-      for (const pos in h.equip) if (pos !== 'ranged') equip[pos] = Object.assign({}, h.equip[pos], { lent: true });   // their own ranged weapon stays home (the user's pick 2026-12-22)
+      for (const pos in h.equip) equip[pos] = Object.assign({}, h.equip[pos], { lent: true });   // ranged too; they bring no ammo, you give it (the user's pick 2026-12-22)
       // your temp gear stays on; the owner's new piece for that slot is set aside under it
       for (const pos in c.equip) if (c.equip[pos].temp) { if (equip[pos]) aside[pos] = equip[pos]; equip[pos] = c.equip[pos]; }
       c.aside = aside;
@@ -164,7 +164,7 @@
       if (same) sendHome(same, '', true);
       if (p.friends.length >= MAX_FRIENDS) return false;
       const equip = {};
-      for (const pos in hero.equip) if (pos !== 'ranged') equip[pos] = Object.assign({}, hero.equip[pos], { lent: true });
+      for (const pos in hero.equip) equip[pos] = Object.assign({}, hero.equip[pos], { lent: true });
       const c = { id: 'f:' + borrow.id, bid: borrow.id, name: hero.name, cls: hero.cls, race: hero.race, sub: hero.sub, scores: Object.assign({}, hero.scores), equip, bag: [],
         res: { hp: 1, potions: { healing: 2 }, ammo: {}, fightsSinceRest: 0 }, aside: {}, given: {}, src: 'friend', from: null, rel: 50,
         terms: { kind: 'friend', pct: pct || 5, tag: borrow.tag }, strikes: 0, refuse: false, owed: 0, purse: 0, joined: today(), kept: today(),
