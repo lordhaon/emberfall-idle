@@ -92,7 +92,46 @@
       const g = pick(opts); g.until = by.getTime(); g.days = label;
       return g;
     }
-    const statsOf = (c) => R.heroStats({ cls: c.cls, race: c.race, sub: c.sub, level: S().level, scores: c.scores, equip: c.equip });
+    const statsOf = (c) => c.src === 'friend'
+      ? R.heroStats({ cls: c.cls, race: c.race, sub: c.sub, level: friendLevel(c), scores: friendScores(c), equip: cappedEquip(c.equip, friendLevel(c)) })
+      : R.heroStats({ cls: c.cls, race: c.race, sub: c.sub, level: S().level, scores: c.scores, equip: c.equip });
+    // ---------- a friend's hero, held to the party (the user's picks 2026-12-22) ----------
+    // it fights at the lower of its owner's level and yours (a hero borrowed before its level was sent: yours)
+    const friendLevel = (c) => Math.max(1, Math.min(S().level, c.level || S().level));
+    // its scores without the owner's ability score improvements from levels above the one it fights at
+    // (improvements spent before the game kept a record of them can't be told apart, so they stay)
+    function friendScores(c) {
+      const sc = Object.assign({}, c.scores), L = friendLevel(c);
+      for (const e of (c.asi && c.asi.log) || []) if (e.lv > L) for (const a in e.add) sc[a] = Math.max(3, sc[a] - e.add[a]);
+      return sc;
+    }
+    // TUNING: the most enchantment points (+1 to hit, +1 AC, +1 STR...) one item of a friend's hero can bring, by the
+    // level it fights at: the 5e tiers (1-4, 5-10, 11-16, 17-20). Gold and XP find don't count. Extra points are taken
+    // off its biggest bonus first.
+    const GEAR_POINTS = [[4, 1], [10, 2], [16, 3], [20, 4]];
+    const gearPoints = (L) => (GEAR_POINTS.find(([top]) => L <= top) || GEAR_POINTS[GEAR_POINTS.length - 1])[1];
+    function capItem(it, L) {
+      if (!it || !it.props) return it;
+      const max = gearPoints(L), props = Object.assign({}, it.props), power = () => Object.keys(props).filter((k) => k !== 'gold' && k !== 'xp');
+      let n = power().reduce((t, k) => t + props[k], 0);
+      if (n <= max) return it;
+      const was = n;
+      while (n > max) { const k = power().sort((a, b) => props[b] - props[a])[0]; props[k]--; if (!props[k]) delete props[k]; n--; }
+      return Object.assign({}, it, { props, heldFrom: was, heldTo: max });
+    }
+    function cappedEquip(equip, L) { const out = {}; for (const pos in equip) out[pos] = capItem(equip[pos], L); return out; }
+    // the owner's hero as it is now (fetched when a rest starts): it takes effect when the rest is over
+    function applyUpdate(c) {
+      const h = c.next; c.next = null;
+      if (!h || !R.CLASSES[h.cls] || !R.RACES[h.race]) return false;   // (a new hero under the same tag counts too)
+      const before = statsOf(c);
+      const equip = {};
+      for (const pos in h.equip) equip[pos] = Object.assign({}, h.equip[pos], { lent: true });
+      Object.assign(c, { name: h.name || c.name, cls: h.cls, race: h.race, sub: h.sub, scores: Object.assign({}, h.scores), equip, level: h.level, asi: h.asi });
+      const after = statsOf(c);
+      if (c.res.hp > C.maxHp(after, c.res)) c.res.hp = C.maxHp(after, c.res);
+      return before.maxHp !== after.maxHp || before.ac !== after.ac || before.toHit !== after.toHit || before.level !== after.level || JSON.stringify(before.scores) !== JSON.stringify(after.scores);
+    }
     const termsText = (c) => TERMS[c.terms.kind](c);
     const label = (c) => c.name + ' the ' + R.raceLabel(c.race, c.sub) + ' ' + R.CLASSES[c.cls].name;
 
@@ -123,7 +162,8 @@
       for (const pos in hero.equip) equip[pos] = Object.assign({}, hero.equip[pos], { lent: true });
       const c = { id: 'f:' + borrow.id, bid: borrow.id, name: hero.name, cls: hero.cls, race: hero.race, sub: hero.sub, scores: Object.assign({}, hero.scores), equip, bag: [],
         res: { hp: 1, potions: { healing: 2 }, fightsSinceRest: 0 }, src: 'friend', from: null, rel: 50,
-        terms: { kind: 'friend', pct: pct || 5, tag: borrow.tag }, strikes: 0, refuse: false, owed: 0, purse: 0, joined: today(), kept: today() };
+        terms: { kind: 'friend', pct: pct || 5, tag: borrow.tag }, strikes: 0, refuse: false, owed: 0, purse: 0, joined: today(), kept: today(),
+        level: hero.level, asi: hero.asi };
       if (!R.CLASSES[c.cls] || !R.RACES[c.race]) return false;
       C.longRest(c.res, statsOf(c));
       p.friends.push(c);
@@ -292,6 +332,9 @@
     // rests: the companion rests with you; escorts heal too
     function rest(kind) {
       const p = ensure();
+      let upd = false;
+      for (const f of p.friends) if (f.next && applyUpdate(f)) { upd = true; say(f.name + ' (' + f.terms.tag + ') is up to date with their owner\'s hero: level ' + friendLevel(f) + ', AC ' + statsOf(f).ac + '.', 'g'); }
+      if (upd) api.partyChanged();
       for (const c of members()) { const st = statsOf(c); if (kind === 'long') C.longRest(c.res, st); else C.shortRest(c.res, st); if (c.res.hp < 1) c.res.hp = 1; }
       if (kind === 'long') for (const e of p.escorts) e.hp = e.maxHp;
       else for (const e of p.escorts) e.hp = Math.min(e.maxHp, e.hp + Math.ceil(e.maxHp / 2));
@@ -503,7 +546,7 @@
       el.querySelectorAll('[data-pdrop]').forEach((b) => b.onclick = () => { p.escorts = p.escorts.filter((e) => e.id !== b.dataset.pdrop); say('You leave the traveller to find their own way.', 'm'); api.partyChanged(); api.save(); });
     }
 
-    return { shareXp, shareTown, ensure, comp, friends, members, memberById, fkey, MAX_FRIENDS, statsOf, lookOf, label, termsText, offer, join, joinFriend, sendHome, leave, strike, daily, takeCut, firstPick, onWin, rescued,
+    return { friendLevel, gearPoints, capItem, applyUpdate, shareXp, shareTown, ensure, comp, friends, members, memberById, fkey, MAX_FRIENDS, statsOf, lookOf, label, termsText, offer, join, joinFriend, sendHome, leave, strike, daily, takeCut, firstPick, onWin, rescued,
       allies, rest, afterFight, sceneList, onTown, tavernAsk, roadStep, escortOffer, hallHtml, bindHall, onQuestClaimed, xpMult, partsStacks,
       panelHtml, bindPanel, bagUsed, BAG_SLOTS, guildRank, GUILD };
   };

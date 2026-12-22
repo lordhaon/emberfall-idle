@@ -324,6 +324,7 @@
     S.rest = { kind, stew, morning: !!morning, from: at || Date.now(), until: (at || Date.now()) + (kind === 'short' ? SHORT_REST_MS : longMs) };
     S.rest.heal = restPlan(kind);
     if (sim) return;
+    try { On.refreshBorrowed(); } catch (e) { /* offline, or not loaded yet */ }   // friends' heroes catch up at the end of this rest
     const mins = Math.round(longMs / 60000);
     Wd.say((kind === 'short' ? 'Wounded, you sit down by the road to bind your wounds (short rest, 2 minutes).' : S.travel.at != null ? (morning ? 'You take a room at the inn and sleep until dawn (' + mins + ' minutes).' : 'You take a room at the inn (long rest, ' + mins + ' minutes).') : 'You make camp (long rest, ' + mins + ' minutes).') + (stew ? ' You eat a camp stew.' : ''), 'h');
     B.m = null; FX.setMonster(null); setPhase('camp', restText()); save(); dirty = true;
@@ -992,7 +993,11 @@
       if (ps.indexOf('offhand') >= 0) { const ow = R.offhandWhy(V().equip.weapon, it); if (ow) h += '<p class="muted">Off-hand: ' + esc(ow) + '.</p>'; }
       modal(h, btns);
     } else {
-      if (it.lent) h += '<p class="muted">Borrowed with their hero: it stays theirs.</p>';
+      if (it.lent) {
+        h += '<p class="muted">Borrowed with their hero: it stays theirs.</p>';
+        const c = viewed(), L = c && c.src === 'friend' ? Pt.friendLevel(c) : 0, held = L ? Pt.capItem(it, L) : it;
+        if (held.heldFrom) h += '<p class="muted">Held back in your party: at level ' + L + ' one item brings at most ' + held.heldTo + ' enchantment point' + (held.heldTo > 1 ? 's' : '') + ' (gold and XP find aside). Here it gives:</p><p>' + propsText(held) + '</p>';
+      }
       modal(h, [{ text: 'Unequip', disabled: V().full() || inFight() || !!it.lent, fn: () => { V().bag.push(it); delete V().equip[posOf(it)]; V().recalc(); dirty = true; } }, { text: 'Close', primary: true }]);
     }
   }
@@ -1065,6 +1070,11 @@
     p.querySelectorAll('[data-asi]').forEach((b) => b.onclick = () => { const a = b.dataset.asi; asiPick[a] = (asiPick[a] || 0) + 1; renderPanel(); });
     const rs = p.querySelector('[data-asireset]'); if (rs) rs.onclick = () => { asiPick = {}; renderPanel(); };
     const ok = p.querySelector('[data-asiok]'); if (ok) ok.onclick = () => {
+      // keep a record of each improvement and the level it came at (a borrowed copy of this hero counts only those
+      // up to the level it fights at). old: improvements spent before this record was kept
+      if (!S.asi) S.asi = { old: R.ASI_LEVELS.filter((l) => l <= S.level).length - S.pendingAsi, log: [] };
+      const add = {}; for (const a in asiPick) { const v = Math.min(R.ABILITY_CAP, S.scores[a] + asiPick[a]) - S.scores[a]; if (v > 0) add[a] = v; }
+      S.asi.log.push({ lv: R.ASI_LEVELS[S.asi.old + S.asi.log.length] || S.level, add });
       for (const a in asiPick) S.scores[a] = Math.min(R.ABILITY_CAP, S.scores[a] + asiPick[a]);
       asiPick = {}; S.pendingAsi--; const hpWas = stats.maxHp; recalc(); if (stats.maxHp > hpWas) S.res.hp += stats.maxHp - hpWas; dirty = true; save();
     };
@@ -1401,13 +1411,15 @@
   // the companion's sheet
   function compHeroPanel() {
     const c = viewed(), st = Pt.statsOf(c), mx = C.maxHp(st, c.res);
-    let h = '<h3>' + esc(Pt.label(c)) + '</h3><div class="row"><span class="muted">Level</span><span>' + S.level + ' (levels with you)</span></div>';
+    const lvText = c.src !== 'friend' ? S.level + ' (levels with you)'
+      : st.level + (c.level && c.level > st.level ? ' (they are level ' + c.level + ', held to yours)' : c.level ? ' (their level)' : ' (your level)');
+    let h = '<h3>' + esc(Pt.label(c)) + '</h3><div class="row"><span class="muted">Level</span><span>' + lvText + '</span></div>';
     h += '<div class="row"><span class="muted">Hit points</span><span>' + c.res.hp + ' / ' + mx + '</span></div><div class="row"><span class="muted">Armor class</span><span>' + st.ac + '</span></div>';
     h += '<div class="row"><span class="muted">Attack</span><span>' + esc(st.weapon.name) + ' +' + st.toHit + ', ' + R.diceText(st.dice, st.dmgBonus) + (st.attacks > 1 ? ' ×' + st.attacks : '') + '</span></div>';
     if (st.offhand) h += '<div class="row"><span class="muted">Off-hand</span><span>' + esc(st.offhand.name) + ' +' + st.offhand.toHit + '</span></div>';
     h += '<div class="row"><span class="muted">Abilities</span><span>' + R.ABILITIES.map((a) => a.toUpperCase() + ' ' + st.scores[a]).join(' · ') + '</span></div>';
     h += '<div class="row"><span class="muted">Terms</span><span style="text-align:right">' + esc(Pt.termsText(c)) + '</span></div>';
-    h += c.src === 'friend' ? '<p class="muted">A friend\'s hero: it fights with its own idle actions at your level, in its owner\'s gear (which stays theirs).</p>' : '<p class="muted">They fight with their own idle actions and drink their own potions. Change their gear in Gear and their bag in Bag.</p>';
+    h += c.src === 'friend' ? '<p class="muted">A friend\'s hero: it fights with its own idle actions, in its owner\'s gear (which stays theirs). It is never above your level, and its gear and ability score improvements are held to the level it fights at. Changes its owner makes reach it at your next rest.</p>' : '<p class="muted">They fight with their own idle actions and drink their own potions. Change their gear in Gear and their bag in Bag.</p>';
     return h;
   }
 

@@ -190,6 +190,15 @@
       } else msg = 'That hero could not join.';
       loadSocial(true);
     }
+    // a rest started: fetch each borrowed hero as its owner has it now; party.js applies it when the rest is over
+    function refreshBorrowed() {
+      const p = Pt(); if (!S() || !p || !p.friends().length) return;
+      for (const f of p.friends()) {
+        api.Sy.api('GET', '/api/emberfall/borrow/' + slug(f.terms.tag)).then((r) => {
+          if (r.ok && r.body && r.body.hero && p.friends().indexOf(f) >= 0) { f.next = r.body.hero; api.save(); }
+        }).catch(() => {});
+      }
+    }
     // party.js: a friend's hero left the party; tell the server unless the server sent it home
     function friendGone(c, byServer) {
       if (c && room === 'party:' + c.terms.tag) room = 'global';
@@ -361,6 +370,6 @@
       loadSocial(false);
       if (api.tab() === 'online' && sub === 'chat') pollRoom();
     }, CHAT_EVERY);
-    return { html, bind, open, friendGone };
+    return { html, bind, open, friendGone, refreshBorrowed };
   };
 })(window);

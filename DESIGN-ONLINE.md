@@ -162,3 +162,9 @@ Each step can be released and tested before the next one starts.
 - A shared town joins the owner's map as a known town (name and size shown), off their base town of that land, at the
   borrower's walking distance from it. Its route roll is DC 11 with advantage, like a trusted friend's map (my choice).
   A town whose name the owner already knows is skipped.
+
+### As built: borrowed heroes keep up with their owner (2026-12-22, the user's choices)
+- When a rest starts, the game fetches each borrowed hero as its owner has it now (GET /api/emberfall/borrow/<tag>); the change takes effect when the rest ends (breaking camp early keeps it waiting for the next rest that finishes). A new hero under the same tag replaces the old one.
+- A borrowed hero fights at the lower of its owner's level and yours.
+- The game now records each ability score improvement with the level it came at (S.asi). A borrowed hero counts only those up to the level it fights at. Improvements spent before 0.1.20 can't be told apart, so they stay.
+- Gear is held back by the level it fights at: one item brings at most 1 / 2 / 3 / 4 enchantment points at levels 1-4 / 5-10 / 11-16 / 17-20 (GEAR_POINTS in party.js; gold and XP find don't count). Extra points come off the biggest bonus first. The owner's items themselves don't change.
