@@ -1029,7 +1029,17 @@
     const rsBtn = p.querySelector('[data-reset]'); if (rsBtn) rsBtn.onclick = () => modal('<h3>Start over?</h3><p>This deletes ' + esc(S.name) + ', all gear and gold. It cannot be undone.</p>', [
       { text: 'Keep playing', primary: true }, { text: 'Delete and start over', fn: () => { S = null; localStorage.removeItem(SAVE_KEY); location.reload(); } }]);
   }
-  // tapping the open tab hides the panel so the scene gets the room; any tab brings it back
+  // wide screens (a computer): the scene as a big window with the tabs in a sidebar (layout C); phones keep the column
+  const WIDE = window.matchMedia('(min-width: 1000px) and (min-height: 560px)');
+  function layout() {
+    const w = WIDE.matches;
+    $('app').classList.toggle('wide', w);
+    if (w) $('app').classList.remove('collapsed');
+    FX.size();
+  }
+  WIDE.addEventListener('change', layout);
+  layout();
+  // tapping the open tab hides the panel so the scene gets the room; any tab brings it back (not on wide screens)
   function gotoTab(t) {
     if (BF.on) return;
     $('app').classList.remove('collapsed'); FX.size();
@@ -1038,7 +1048,7 @@
     renderPanel();
   }
   document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
-    if (b.dataset.tab === tab && !$('app').classList.contains('collapsed')) { $('app').classList.add('collapsed'); FX.size(); }
+    if (b.dataset.tab === tab && !$('app').classList.contains('collapsed') && !$('app').classList.contains('wide')) { $('app').classList.add('collapsed'); FX.size(); }
     else gotoTab(b.dataset.tab);
   });
   $('bossbtn').onclick = () => { if (S.travel.hold) askHold(); };
