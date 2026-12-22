@@ -70,6 +70,8 @@ Each board shows the top 100 and your own place. Flagged saves don't count.
 - **Storage:** chat history is kept for 7 days.
 - **Under 13:** the Terms say players are 13 or over. A chat-off switch in the Menu hides all chat.
 
+**As built (2026-12-21, the user's choices):** friends (add by tag or from chat, accept/decline, remove, block, 100 max, online dot); chat rooms: friend messages, a party room (you and the friend whose hero you borrow, or who borrows yours), one global room and one per zone; guild chat waits for player guilds. Word filter masks swearing and slurs and removes links; 200 letters, 1 message per 3 s, 7 days kept; public rooms need a 24-hour-old account and level 3; 3 reports in a day hide a player from public rooms until reviewed; a chat-off switch in the Chat tab.
+
 ## 5. Trading and the market
 
 **Market (gold)**
@@ -119,6 +121,7 @@ Guild perks bought with guild points are left out of this first version, because
 - The friend gets 10% of the gold your pair earns, paid at their next sync.
 - **Shared routes:** while you travel with a friend's hero, you also gain any town routes they know when you arrive (the rule from the world design).
 - **Live co-op** (both playing at the same moment in the same fight) is a bigger job. I'd leave it for later; see the questions.
+- **As built (2026-12-21):** borrowing is in, ahead of world bosses. The borrowed hero joins at your level with its owner's class, race, scores and gear (locked: it can't be unequipped, and you can't give it gear). 10% of the gold you earn goes into its purse; the server sends that to the owner's mail at your next sync, unless your save is flagged. Owners can switch lending off or call their hero home. Shared routes are not in yet.
 
 ## 8. Build order
 

@@ -880,6 +880,7 @@
   function giveBtn(it, idx) {
     const c = Pt.comp(); if (!c || inFight()) return [];
     const toHero = !V().isHero;
+    if (c.src === 'friend' && !toHero) return [];   // a borrowed hero goes home with only what it came with
     return [{ text: toHero ? 'Take it' : 'Give to ' + c.name, disabled: toHero ? Bg.full() : Pt.bagUsed(c) >= Pt.BAG_SLOTS, fn: () => {
       const from = toHero ? c.bag : S.bag, to = toHero ? S.bag : c.bag;
       if (toHero && it.claimed) Pt.strike('you took gear they claimed');
@@ -925,7 +926,8 @@
       if (ps.indexOf('offhand') >= 0) { const ow = R.offhandWhy(V().equip.weapon, it); if (ow) h += '<p class="muted">Off-hand: ' + esc(ow) + '.</p>'; }
       modal(h, btns);
     } else {
-      modal(h, [{ text: 'Unequip', disabled: V().full() || inFight(), fn: () => { V().bag.push(it); delete V().equip[posOf(it)]; V().recalc(); dirty = true; } }, { text: 'Close', primary: true }]);
+      if (it.lent) h += '<p class="muted">Borrowed with their hero: it stays theirs.</p>';
+      modal(h, [{ text: 'Unequip', disabled: V().full() || inFight() || !!it.lent, fn: () => { V().bag.push(it); delete V().equip[posOf(it)]; V().recalc(); dirty = true; } }, { text: 'Close', primary: true }]);
     }
   }
   function equip(idx, pos) {
@@ -933,6 +935,7 @@
     pos = pos || defaultPos(it);
     if (pos === 'offhand' && it.slot === 'weapon' && R.offhandWhy(V().equip.weapon, it)) return;
     const old = V().equip[pos];
+    if (old && old.lent) { toast('That slot holds gear borrowed with their hero'); return; }
     V().bag.splice(idx, 1);
     if (old) V().bag.push(old);
     V().equip[pos] = it; sfx('equip');
@@ -1232,6 +1235,9 @@
   // the Online tab: hero tag and profile cards (js/online.js)
   const picCache = {};
   const On = window.EFOnline({ Sy, esc, fmt, refresh: () => { dirty = true; }, heroName: () => (S && S.name) || '',
+    party: () => Pt, tab: () => tab, toast: (t) => toast(t), modal: (h, b) => modal(h, b), save: () => save(), S: () => S,
+    // gold a friend sent you (their share from your borrowed hero): straight into your purse, no boosts or cuts
+    addGold: (g) => { S.gold += g; dirty = true; },
     heroLine: (c) => (R.RACES[c.race] ? R.raceLabel(c.race, c.sub) + ' ' : '') + (R.CLASSES[c.cls] ? R.CLASSES[c.cls].name : '') + ' · level ' + c.level,
     // another hero's picture, from their card's gear (same rules as lookSpec)
     portrait: (c) => {
@@ -1294,6 +1300,7 @@
     dirty: () => { dirty = true; },
     bagFull: () => Bg.full(),
     partyChanged: () => { FX.setAllies(Pt.sceneList()); if (!Pt.comp()) viewId = 'hero'; dirty = true; },
+    onFriendGone: (c) => On.friendGone(c),
     tavernRel: (id, n) => Tv.adjust(id, n),
     manage: (who) => { viewId = who; tab = 'hero'; heroSub = 'gear'; gotoTab('hero'); dirty = true; },
     closeHall: () => { hallOpen = false; lastPanel = ''; dirty = true; },
