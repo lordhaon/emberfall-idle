@@ -44,19 +44,63 @@
 
   C.newFight = (s, res, monster, opts) => {
     opts = opts || {};
-    const heroInit = R.d20(0, s.traits.lucky).natural + s.mods.dex;
-    const monInit = R.d20(0).natural + 1;
     // Inspiration (from a rest-skip ad): advantage on your attack rolls, one fight used up each time
     const inspired = res.inspired > 0; if (inspired) res.inspired--;
-    return {
+    const f = {
       inspired,
       s, res, m: monster, boss: !!opts.boss, round: 1,
-      heroFirst: heroInit >= monInit, heroInit, monInit,
       raging: false, reckless: false, dodging: false, shieldUp: false,
       over: false, won: false, events: [],
       // the party: a companion (and escorts, who don't fight) beside the hero. Each has its own s, res and turn state
       allies: (opts.allies || []).map((a) => ({ key: a.key, name: a.name, s: a.s, res: a.res, noAct: !!a.noAct, weight: a.weight || 1, st: {} })),
     };
+    // 5e initiative: everyone who fights rolls d20 + DEX once; the order holds for the whole fight.
+    // Ties: the higher DEX goes first; party before monster; the hero before companions.
+    const mDex = monster.dex == null ? 1 : monster.dex;
+    const order = [{ key: 'hero', name: 'you', dex: s.mods.dex, init: R.d20(0, s.traits.lucky).natural + s.mods.dex, side: 0 }];
+    for (const a of f.allies) if (!a.noAct) order.push({ key: a.key, name: a.name, dex: a.s.mods.dex, init: R.d20(0, a.s.traits && a.s.traits.lucky).natural + a.s.mods.dex, side: 1 });
+    order.push({ key: 'monster', name: monster.name, dex: mDex, init: R.d20(0).natural + mDex, side: 2 });
+    order.sort((a, b) => b.init - a.init || b.dex - a.dex || (a.side === 2) - (b.side === 2) || a.side - b.side);
+    f.order = order; f.turn = 0;
+    f.heroInit = order.find((o) => o.key === 'hero').init; f.monInit = order.find((o) => o.key === 'monster').init;
+    f.heroFirst = order.findIndex((o) => o.key === 'hero') < order.findIndex((o) => o.key === 'monster');
+    C.skipDown(f);
+    return f;
+  };
+  // the turn order as text, e.g. "Mira 17, you 14, Goblin 12, Yara 9"
+  C.orderText = (f) => f.order.map((o) => o.name + ' ' + o.init).join(', ');
+  // whose turn it is now: 'hero', 'monster' or an ally's key
+  C.whoseTurn = (f) => f.order[f.turn].key;
+  C.turnName = (f) => f.order[f.turn].name;
+  // play the current fighter's turn and move to the next; the round goes up when the order comes round again.
+  // choice: the hero's choice (on the hero's turn); allySettings: companions' idle settings; monOpts: monster options
+  C.takeTurn = (f, choice, allySettings, monOpts) => {
+    const key = C.whoseTurn(f);
+    if (key === 'hero') {
+      if (f.res.hp > 0) oneTurn(f, choice || C.idleChoice(f, allySettings));
+      else if (f.allies.length) ev(f, { t: 'note', who: 'hero', text: 'You are down; your party fights on' });
+      settle(f);
+    } else if (key === 'monster') C.monsterTurn(f, monOpts);
+    else {
+      const a = f.allies.find((x) => x.key === key);
+      if (a && up(a) && !f.over && !f.m.dead) {
+        asAlly(f, a, () => { oneTurn(f, C.idleChoice(f, allySettings || { autoPotion: true })); });
+        settle(f);
+      }
+    }
+    if (++f.turn >= f.order.length) { f.turn = 0; f.round++; }
+    C.skipDown(f);
+    return key;
+  };
+  // skip over companions who are down (they have no turn to show)
+  C.skipDown = (f) => {
+    for (let i = 0; i < f.order.length; i++) {
+      const k = C.whoseTurn(f);
+      if (k === 'hero' || k === 'monster') return;
+      const a = f.allies.find((x) => x.key === k);
+      if (a && up(a)) return;
+      if (++f.turn >= f.order.length) { f.turn = 0; f.round++; }
+    }
   };
   // the per-fighter turn state that lives on the fight object
   const ACTOR_STATE = ['raging', 'reckless', 'dodging', 'shieldUp', 'held', 'stunned', 'stunWhy', 'frightened', 'inspired'];
@@ -267,18 +311,6 @@
     }
     if (m.dead) killed(f);
   }
-  // the hero's turn (choice as above), then each companion's own idle turn
-  C.heroTurn = (f, choice, allySettings) => {
-    if (f.res.hp > 0) oneTurn(f, choice);
-    else if (f.allies.length) ev(f, { t: 'note', who: 'hero', text: 'You are down; your party fights on' });
-    settle(f);
-    for (const a of f.allies) {
-      if (f.over || f.m.dead) break;
-      if (a.noAct || !up(a)) continue;
-      asAlly(f, a, () => { oneTurn(f, C.idleChoice(f, allySettings || { autoPotion: true })); });
-      settle(f);
-    }
-  };
 
   function doAttacks(f) {
     const { s, m } = f;
@@ -340,11 +372,10 @@
     let r = R.rng() * pool.reduce((t, p) => t + p.w, 0), pickd = pool[0];
     for (const p of pool) { if (p.w <= 0) continue; pickd = p; if ((r -= p.w) < 0) break; }
     if (!pickd.a) { monTurn(f, opts); settle(f); return; }
-    const a = pickd.a, round = f.round;
+    const a = pickd.a;
     asAlly(f, a, () => {
       monTurn(f, Object.assign({}, opts, { autoShield: true }));
     });
-    f.round = round + 1;
     settle(f);
   };
   function monTurn(f, opts) {
@@ -481,7 +512,6 @@
     }
     if (m.dead) killed(f);
     else if (res.hp <= 0) { f.over = true; f.won = false; ev(f, { t: 'down' }); }
-    f.round++;
   }
   // Hellish Rebuke: a tiefling's reaction to being hurt, once per long rest
   function afterHeroHurt(f, n) {
@@ -529,13 +559,9 @@
 
   C.runFight = (s, res, monster, settings, allies) => {
     const f = C.newFight(s, res, monster, { allies });
-    if (!f.heroFirst) { C.monsterTurn(f); f.events.length = 0; }
     let guard = 0;
-    while (!f.over && guard++ < 200) {
-      C.heroTurn(f, C.idleChoice(f, settings));
-      f.events.length = 0;
-      if (f.over) break;
-      C.monsterTurn(f);
+    while (!f.over && guard++ < 200 * f.order.length) {
+      C.takeTurn(f, C.whoseTurn(f) === 'hero' && res.hp > 0 ? C.idleChoice(f, settings) : null);
       f.events.length = 0;
     }
     if (!f.over) { f.over = true; f.won = false; }

@@ -245,13 +245,11 @@
     setPhase('fight'); noteBeast(B.m);
     B.f = C.newFight(stats, S.res, B.m, { boss: !!B.m.boss, allies: Pt.allies() }); FX.setAllies(Pt.sceneList());
     B.heroHpShown = S.res.hp;
-    log((B.f.heroFirst ? 'You act first' : B.m.name + ' acts first') + ' (initiative ' + B.f.heroInit + ' vs ' + B.f.monInit + ').');
-    B.nextSide = B.f.heroFirst ? 'hero' : 'monster';
+    log('Initiative: ' + C.orderText(B.f) + '.');
   }
   function nextTurn() {
     const f = B.f;
-    if (B.nextSide === 'hero') { C.heroTurn(f, C.idleChoice(f, S.settings), { autoPotion: true }); B.nextSide = 'monster'; }
-    else { C.monsterTurn(f); B.nextSide = 'hero'; }
+    C.takeTurn(f, C.whoseTurn(f) === 'hero' && S.res.hp > 0 ? C.idleChoice(f, S.settings) : null, { autoPotion: true });
     B.queue.push(...f.events); f.events.length = 0;
   }
   // the bestiary: each kind met (once per monster) and killed
@@ -588,11 +586,8 @@
     if (B.m.vuln.length) notes.push('vulnerable to ' + B.m.vuln.join(', '));
     if (B.m.immune.length) notes.push('immune to ' + B.m.immune.join(', '));
     if (notes.length) blog('', 'It ' + notes.join('; ') + '.');
-    blog('', 'Initiative: you ' + BF.f.heroInit + ', ' + B.m.name + ' ' + BF.f.monInit + '. ' + (BF.f.heroFirst ? 'You go first.' : 'It goes first.'));
-    setTimeout(() => {
-      if (BF.f.heroFirst) { BF.busy = false; renderBossActions(); }
-      else { renderBossActions(); bossMonsterTurn(); }
-    }, 1000);
+    blog('', 'Initiative: ' + C.orderText(BF.f) + '. ' + (C.whoseTurn(BF.f) === 'hero' ? 'You go first.' : C.turnName(BF.f) + ' goes first.'));
+    setTimeout(() => { renderBossActions(); bossOthers(); }, 1000);
   }
   function blog(cls, text) {
     const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = text;
@@ -614,22 +609,26 @@
     BF.busy = true; renderBossActions();
     const choice = Object.assign({ action, bonus: BF.bonus, reckless: BF.reckless }, extra || {});
     BF.bonus = null;
-    C.heroTurn(BF.f, choice);
+    C.takeTurn(BF.f, choice, null, { autoShield: BF.autoShield });
     playBossEvents(() => {
       B.heroHpShown = S.res.hp; B.monHpShown = B.m.hp;
       if (BF.f.over) return bossEnd();
-      bossMonsterTurn();
+      bossOthers();
     });
   }
-  function bossMonsterTurn() {
-    $('turnline').textContent = B.m.name + "'s turn";
-    C.monsterTurn(BF.f, { autoShield: BF.autoShield });
+  // everyone else's turns, in initiative order, until it is yours again
+  function bossOthers() {
+    const f = BF.f;
+    if (f.over) return bossEnd();
+    const key = C.whoseTurn(f);
+    if (key === 'hero' && S.res.hp > 0) { BF.busy = false; renderBossActions(); return; }
+    BF.busy = true;
+    $('turnline').textContent = key === 'hero' ? 'You are down' : C.turnName(f) + "'s turn";
+    C.takeTurn(f, null, null, { autoShield: BF.autoShield });
     playBossEvents(() => {
       B.heroHpShown = S.res.hp; B.monHpShown = B.m.hp;
-      if (BF.f.over) return bossEnd();
-      BF.busy = false;
-      if (S.res.hp <= 0) { setTimeout(() => bossAct('attack'), 400); return; }   // you are down: your party fights on
-      renderBossActions();
+      if (f.over) return bossEnd();
+      setTimeout(bossOthers, key === 'hero' ? 400 : 0);
     });
   }
   function bossFlee() {

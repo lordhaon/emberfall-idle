@@ -357,6 +357,14 @@
     mimic: { dmg: 'bludgeoning', attackName: 'Pseudopod', immune: ['acid'], special: { name: 'Adhesive', type: 'grapple', save: 'str', dmg: 'acid', recharge: 5, mult: 0.8 } },
   });
   R.MONSTER_KINDS.mushroom = R.MONSTER_KINDS.myconid;
+  // each kind's DEX modifier, for initiative (from the 5e creature each is based on; the user's pick 2026-12-21)
+  R.MONSTER_DEX = {
+    slime: -2, bat: 3, snake: 4, myconid: 0, violet: -5, gasspore: -5, wisp: 9, goblin: 2, bullywug: 1, skeleton: 2,
+    ghost: 1, skull: 3, eyeball: 2, ogre: -1, wyrm: 0, wyvern: 0, behir: 3, boneking: 2,
+    ochre: -2, gelcube: -4, stirge: 3, batswarm: 2, constrictor: 2, frog: 1, magmamephit: 1, icemephit: 1,
+    specter: 2, banshee: 1, claw: 2, gazer: 3, hobgoblin: 1, bugbear: 2, zombie: -2, ghoul: 2, mimic: 1,
+  };
+  R.MONSTER_DEX.mushroom = R.MONSTER_DEX.myconid;
 
   R.makeMonster = (crIndex, opts) => {
     opts = opts || {};
@@ -376,7 +384,7 @@
     while (bonus < 0 && count > 1) { count--; bonus = Math.round(per - count * avgDie); }
     bonus = Math.max(0, bonus);
     const m = {
-      kind: opts.kind, cr: label, crIndex, xp: Math.max(1, Math.round(xp * R.XP_MULT * (opts.xpMult || 1))), ac: ac + (kind.acBonus || 0), hp, maxHp: hp, toHit: atk,
+      kind: opts.kind, dex: R.MONSTER_DEX[opts.kind] == null ? 1 : R.MONSTER_DEX[opts.kind], cr: label, crIndex, xp: Math.max(1, Math.round(xp * R.XP_MULT * (opts.xpMult || 1))), ac: ac + (kind.acBonus || 0), hp, maxHp: hp, toHit: atk,
       attacks: n, dice: [[count, sides]], dmgBonus: bonus, dmgType: kind.dmg || 'bludgeoning', dc,
       save: Math.max(0, atk - 2),
       resist: kind.resist || [], vuln: kind.vuln || [], immune: kind.immune || [], resistNonmagic: !!kind.resistNonmagic,
