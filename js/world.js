@@ -12,7 +12,7 @@
   // the town web: one base town per zone (the same for everyone), random towns hang off the town where you heard of them
   const BASE_LINK = [90, 120, 150];           // steps from one zone's base town to the next (tuning values)
   const SIZES = [['hamlet', 50], ['village', 35], ['town', 15]];   // random towns (the user approved 50/35/15)
-  const RUMOR_DC = { road: 15, listen: 13, friend: 11, trusted: 11, guild: 0, wander: 0 };   // the route roll (Survival, WIS); trusted rolls with advantage
+  const RUMOR_DC = { road: 15, listen: 13, friend: 11, trusted: 11, guild: 0, wander: 0, shared: 11 };   // shared: a town from a friend's hero (Online), rolled with advantage   // the route roll (Survival, WIS); trusted rolls with advantage
   const LOST_MULT = 1.6;                      // a failed route roll: the longest way round
   const MAP_PRICE = [150, 600, 2500, 8000];   // a guild map, by zone (tuning values)
   const DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
@@ -147,6 +147,24 @@
       w.towns[id] = d;
       if (src === 'guild') d.asked = true;   // a guild map tells you what is there
       if (!quiet) { say(HEARD[src] + ' of ' + d.name + ', ' + d.dist + ' steps to the ' + d.dir + ' of ' + par.name + (d.asked ? ' (a ' + d.size + ')' : '') + '.', 'n', 'npc'); api.toast('🗺 Heard of ' + esc(d.name)); }
+      if (api.onHear) api.onHear(id);
+      api.dirty();
+      return d;
+    }
+    // a town as a friend's map gives it: name, land, size and walking distance from that land's base town
+    function townCard(id) {
+      const d = W()[id]; if (!d || d.size === 'base') return null;
+      const r = route('b' + d.z, id);
+      let dist = r ? r.dist : 0;
+      if (!r) for (let k = d; k && k.parent; k = W()[k.parent]) { dist += k.dist; if (k.parent === 'b' + d.z) break; }
+      return { name: d.name, z: d.z, size: d.size, dist: Math.max(5, Math.min(3000, Math.round(dist))) };
+    }
+    // a town from a friend's mail: on your map, off the base town of its land (skipped if you know a town of that name)
+    function addShared(card, from) {
+      const w = web();
+      for (const k in w.towns) if (w.towns[k].name === card.name) return null;
+      const id = 't' + (++w.n);
+      const d = w.towns[id] = { id, name: card.name, z: card.z, size: card.size, parent: 'b' + card.z, dist: card.dist, dir: pick(DIRS), seen: false, src: 'shared', adv: true, from: from || '', asked: true, fav: false, heard: Date.now() };
       api.dirty();
       return d;
     }
@@ -699,7 +717,7 @@
         if (!rest) btns.push('<button class="btn" data-ask>❓ Ask around<small>2 game hours · CHA or INT</small></button>');
         if (has(hd, 'shop')) btns.push('<button class="btn" data-shop>Shop<small>potions and gear</small></button>');
       } else if (!rest && !t.hold) btns.push('<button class="btn" data-camp>Make camp<small>long rest, 16 min</small></button>');
-      if (rest) btns.push('<button class="btn" data-breakcamp>' + (rest.kind === 'short' ? 'Stop resting' : t.at != null ? 'Leave the inn' : 'Break camp') + '<small>now, without the rest</small></button>');
+      if (rest) btns.push('<button class="btn" data-breakcamp>' + (rest.kind === 'short' ? 'Stop resting' : t.at != null ? 'Leave the inn' : 'Break camp') + '<small>now: keep the HP regained so far' + (rest.kind === 'long' ? ', no spells or abilities back' : '') + '</small></button>');
       h += '<div class="mapbtns">' + btns.join('') + '</div>';
       if (t.at != null) {
         h += townsHtml(rest);
@@ -775,7 +793,7 @@
     }
     function bindQuests(p) { p.querySelectorAll('[data-claim]').forEach((b) => b.onclick = () => claim(b.dataset.claim)); }
 
-    return { ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, panelQuests, bindQuests, allowed, makeQuest, randomType, zoneStage, ZONE_LEVEL,
+    return { townCard, addShared, ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, panelQuests, bindQuests, allowed, makeQuest, randomType, zoneStage, ZONE_LEVEL,
       here, townById, has, hear, addTime, toMorning, gameDay, timeText, askAround, buyMap, mapInfo, holdFor, spawnOf, event, groupOf, zoneTop, potionKey, checkDone, QUEST_ITEMS };
   };
 })(window);

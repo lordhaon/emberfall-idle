@@ -22,7 +22,7 @@
     wage: (c) => 'A wage: ' + c.terms.wage + ' gold a day, paid each morning.',
     loot: (c) => 'First pick of loot: gear that suits them goes to them first. Don\'t take back what they claimed.',
     goal: (c) => 'A goal: ' + c.terms.goal.text + ' (by day ' + c.terms.goal.days + '). Free until then.',
-    friend: (c) => 'A friend\'s hero (' + c.terms.tag + '), borrowed: ' + c.terms.pct + '% of the gold you earn together goes to them. Their gear stays theirs.',
+    friend: (c) => 'A friend\'s hero (' + c.terms.tag + '), borrowed: ' + c.terms.pct + '% of the gold you earn together goes to them, and they also get 5% of the battle XP (you keep all yours) and the towns you find. Their gear stays theirs.',
   };
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -130,6 +130,15 @@
       say(c.name + ' (' + borrow.tag + ') joins your party.', 'g'); sfx('quest');
       api.partyChanged(); api.save();
       return true;
+    }
+    // TUNING: a lent hero's owner also gets this share of the battle XP the party earns (a bonus: you keep all yours)
+    const XP_SHARE_PCT = 5;
+    function shareXp(xp) { for (const f of friends()) f.xpPurse = (f.xpPurse || 0) + xp * XP_SHARE_PCT / 100; }
+    // a town found (heard of or first reached) while a friend's hero is with you goes on its owner's map
+    function shareTown(id) {
+      if (!friends().length || !api.townCard) return;
+      const card = api.townCard(id); if (!card) return;
+      for (const f of friends()) { f.towns = f.towns || []; if (f.towns.length < 50 && !f.towns.some((t) => t.name === card.name)) f.towns.push(card); }
     }
     // a friend's hero goes home (you sent them, or their owner called them)
     function sendHome(c, why, quiet, byServer) {
@@ -494,7 +503,7 @@
       el.querySelectorAll('[data-pdrop]').forEach((b) => b.onclick = () => { p.escorts = p.escorts.filter((e) => e.id !== b.dataset.pdrop); say('You leave the traveller to find their own way.', 'm'); api.partyChanged(); api.save(); });
     }
 
-    return { ensure, comp, friends, members, memberById, fkey, MAX_FRIENDS, statsOf, lookOf, label, termsText, offer, join, joinFriend, sendHome, leave, strike, daily, takeCut, firstPick, onWin, rescued,
+    return { shareXp, shareTown, ensure, comp, friends, members, memberById, fkey, MAX_FRIENDS, statsOf, lookOf, label, termsText, offer, join, joinFriend, sendHome, leave, strike, daily, takeCut, firstPick, onWin, rescued,
       allies, rest, afterFight, sceneList, onTown, tavernAsk, roadStep, escortOffer, hallHtml, bindHall, onQuestClaimed, xpMult, partsStacks,
       panelHtml, bindPanel, bagUsed, BAG_SLOTS, guildRank, GUILD };
   };

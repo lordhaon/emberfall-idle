@@ -166,8 +166,9 @@
   }
 
   // ---------- rewards ----------
-  function gainXp(n) {
-    n = Math.round(n * boost('xp') * Bg.xpMult() * Pt.xpMult());
+  // raw: XP a friend sent (Online mail), added as it is, no boosts
+  function gainXp(n, raw) {
+    n = raw ? Math.max(0, Math.floor(n)) : Math.round(n * boost('xp') * Bg.xpMult() * Pt.xpMult());
     if (S.level >= R.MAX_LEVEL) { S.xp += n; return; }
     S.xp += n;
     const L = R.levelForXp(S.xp);
@@ -265,7 +266,7 @@
     noteBeast(m, true);
     const xp = Math.round(m.xp * (1 + (stats.xp || 0) / 100)), g0 = S.gold;
     S.stats.kills++; if (m.boss) S.stats.bosses++;
-    gainXp(xp); gainGold(m.gold);
+    gainXp(xp); gainGold(m.gold); Pt.shareXp(xp);
     let it = null, kept = null;
     if (m.boss || m.rare || Math.random() < R.DROP_CHANCE) { it = dropItem(m.crIndex, !!(m.boss || m.rare)); kept = addItem(it, true); }
     Wd.onKill(m);
@@ -322,17 +323,45 @@
   function startRest(kind, at, sim, morning) {
     const stew = Bg.restStart();   // a Camp Stew, if you carry one
     const longMs = LONG_REST_MS * (S.travel.at != null ? Tv.innMult() : 1) * (stew ? 0.75 : 1);   // a Trusted barkeep's room is quicker
-    S.rest = { kind, stew, morning: !!morning, until: (at || Date.now()) + (kind === 'short' ? SHORT_REST_MS : longMs) };
+    S.rest = { kind, stew, morning: !!morning, from: at || Date.now(), until: (at || Date.now()) + (kind === 'short' ? SHORT_REST_MS : longMs) };
+    S.rest.heal = restPlan(kind);
     if (sim) return;
     const mins = Math.round(longMs / 60000);
     Wd.say((kind === 'short' ? 'Wounded, you sit down by the road to bind your wounds (short rest, 2 minutes).' : S.travel.at != null ? (morning ? 'You take a room at the inn and sleep until dawn (' + mins + ' minutes).' : 'You take a room at the inn (long rest, ' + mins + ' minutes).') : 'You make camp (long rest, ' + mins + ' minutes).') + (stew ? ' You eat a camp stew.' : ''), 'h');
     B.m = null; FX.setMonster(null); setPhase('camp', restText()); save(); dirty = true;
   }
+  // HP comes back over a rest, a little at a time: plan each body's HP from start to end (a short rest rolls its hit
+  // dice now). Breaking camp keeps what has come back; spells and abilities only return when the rest is over.
+  function restBodies() { return [{ key: 'hero', res: S.res, st: stats }].concat(Pt.members().map((c) => ({ key: Pt.fkey(c), id: c.id, res: c.res, st: Pt.statsOf(c) }))); }
+  function restPlan(kind) {
+    return restBodies().map((b) => {
+      const h0 = Math.max(0, b.res.hp), hd0 = C.hitDice(b.res, b.st);
+      if (kind === 'long') return { key: b.key, h0, h1: Math.max(h0, b.st.maxHp), hd0, hd1: hd0 };
+      const copy = JSON.parse(JSON.stringify(b.res));
+      const rolls = C.shortRest(copy, b.st);
+      return { key: b.key, h0, h1: Math.max(h0, copy.hp), hd0, hd1: copy.hdLeft, rolls };
+    });
+  }
+  // set each body's HP to where the rest has brought it (frac 0..1); returns [{ key, gain }] for the +HP numbers
+  function restHeal(frac) {
+    const r = S.rest; if (!r || !r.heal) return [];
+    const out = [];
+    for (const b of restBodies()) {
+      const p = r.heal.find((x) => x.key === b.key); if (!p) continue;
+      const hp = Math.min(p.h1, p.h0 + Math.floor((p.h1 - p.h0) * Math.max(0, Math.min(1, frac))));
+      if (hp > b.res.hp) { out.push({ key: b.key, gain: hp - b.res.hp }); b.res.hp = hp; }
+    }
+    return out;
+  }
   function finishRest(sim) {
-    const r = S.rest; S.rest = null;
+    const r = S.rest;
+    // a short rest uses the dice it rolled at the start (no second roll)
+    if (r.kind === 'short' && r.heal) for (const b of restBodies()) { const p = r.heal.find((x) => x.key === b.key); if (p) { b.res.hp = Math.max(b.res.hp, p.h1); b.res.hdLeft = p.hd1; } }
+    S.rest = null;
     if (r.kind === 'short') Wd.addTime(60); else if (r.morning) Wd.toMorning(); else Wd.addTime(480);   // game time: 1 hour, 8 hours, or until dawn
     if (r.kind === 'short') {
-      const rolls = C.shortRest(S.res, stats); Pt.rest('short');
+      const planned = r.heal && r.heal.find((x) => x.key === 'hero');
+      const rolled = C.shortRest(S.res, stats), rolls = planned ? planned.rolls || [] : rolled; Pt.rest('short');
       Bg.restEnd('short', r.stew, sim);
       if (!sim) Wd.say('Short rest over: ' + (rolls.length ? 'hit dice [' + rolls.join(', ') + '] +CON each' : 'no hit dice left') + ', now ' + S.res.hp + ' HP.', 'g');
       if (below()) { startRest('long', r.until, sim); return; }
@@ -380,13 +409,29 @@
       save(); dirty = true;
     });
   }
-  function breakCamp() { if (!S.rest) return; S.rest = null; Wd.say('You get up and move on, unrested.'); resume(); save(); }
-  let restSec = -1;
+  function breakCamp() {
+    const r = S.rest; if (!r) return;
+    // keep the HP that came back; a short rest spends its share of the hit dice it rolled
+    const frac = r.heal ? Math.max(0, Math.min(1, (Date.now() - r.from) / Math.max(1, r.until - r.from))) : 0;
+    restHeal(frac);
+    if (r.kind === 'short' && r.heal) for (const b of restBodies()) { const p = r.heal.find((x) => x.key === b.key); if (p) b.res.hdLeft = Math.max(p.hd1, p.hd0 - Math.ceil((p.hd0 - p.hd1) * frac)); }
+    S.rest = null; B.heroHpShown = S.res.hp;
+    const p0 = r.heal && r.heal.find((x) => x.key === 'hero');
+    Wd.say('You get up and move on' + (p0 && S.res.hp > p0.h0 ? ', partly rested (' + p0.h0 + ' → ' + S.res.hp + ' HP).' : ', unrested.'));
+    resume(); save();
+  }
+  let restSec = -1, restPop = 0;
   function tickRest() {
     const left = S.rest.until - Date.now();
     if (left <= 0) { finishRest(); return; }
     const sec = Math.ceil(left / 1000);
     if (Math.random() < 0.03) sfx('crackle');
+    // HP coming back: the bars fill, with a green +HP over each member every few seconds
+    if (S.rest.heal && (!restPop || Date.now() - restPop > 2500)) {
+      restPop = Date.now();
+      for (const g of restHeal((Date.now() - S.rest.from) / Math.max(1, S.rest.until - S.rest.from))) { if (g.key === 'hero') FX.healNum(g.gain); else FX.allyHeal(g.key, g.gain); }
+      B.heroHpShown = S.res.hp;
+    }
     if (sec !== restSec) { restSec = sec; FX.phaseText(restText()); if (tab === 'map') dirty = true; }
   }
 
@@ -1106,7 +1151,7 @@
           out.kills++; S.stats.kills++;
           Wd.onKill(m, true); Pt.onWin(m);
           const xp = Math.round(m.xp * (1 + (stats.xp || 0) / 100));
-          out.xp += xp; gainGold(m.gold); gainXpQuiet(xp);
+          out.xp += xp; gainGold(m.gold); gainXpQuiet(xp); Pt.shareXp(xp);
           if (Math.random() < R.DROP_CHANCE) {
             const it = dropItem(m.crIndex, false);
             if (addItem(it, true) === 'kept') out.items.push(it); else { out.sold++; out.soldGold += it.value; }
@@ -1258,6 +1303,10 @@
     party: () => Pt, tab: () => tab, toast: (t) => toast(t), modal: (h, b) => modal(h, b), save: () => save(), S: () => S,
     // gold a friend sent you (their share from your borrowed hero): straight into your purse, no boosts or cuts
     addGold: (g) => { S.gold += g; dirty = true; },
+    addXp: (n) => { gainXp(n, true); dirty = true; },
+    say: (t) => Wd.say(t, 'h'),
+    // towns a friend's hero found with someone else: onto your map
+    addTowns: (list, from) => (list || []).map((t) => Wd.addShared(t, from)).filter(Boolean).map((d) => d.name),
     heroLine: (c) => (R.RACES[c.race] ? R.raceLabel(c.race, c.sub) + ' ' : '') + (R.CLASSES[c.cls] ? R.CLASSES[c.cls].name : '') + ' · level ' + c.level,
     // another hero's picture, from their card's gear (same rules as lookSpec)
     portrait: (c) => {
@@ -1295,7 +1344,8 @@
     onQuestClaimed: (q) => { Tv.onQuestClaimed(q); Pt.onQuestClaimed(q); },
     setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
     onRoad: () => { resume(); dirty = true; },
-    onTown: (z, isNew, sim, id) => { restockShop(true); Pt.onTown(z, id); if (!sim) { sfx('town'); toast((isNew ? '🏘 New town: ' : '🏘 ') + esc(Wd.here().name)); enterTown(); St.arrive(id); } },
+    onHear: (id) => Pt.shareTown(id),
+    onTown: (z, isNew, sim, id) => { restockShop(true); Pt.onTown(z, id); if (isNew) Pt.shareTown(id); if (!sim) { sfx('town'); toast((isNew ? '🏘 New town: ' : '🏘 ') + esc(Wd.here().name)); enterTown(); St.arrive(id); } },
   });
 
   // the tavern in town (js/tavern.js)
@@ -1316,6 +1366,7 @@
   // the party and the guild (js/party.js)
   const Pt = window.EFParty({
     R, C, ZONES, esc, fmt, toast, modal, sfx, save, gainGold, makeMonster,
+    townCard: (id) => Wd.townCard(id),
     S: () => S,
     dirty: () => { dirty = true; },
     bagFull: () => Bg.full(),
@@ -1415,5 +1466,5 @@
 
   // for testing in the browser console
   // debug (browser console): EF.forceNext = 'behir' makes the next fight that monster
-  window.EF = { forceNext: null, get S() { return S; }, get stats() { return stats; }, offline: (s) => offlineProgress(s), save, B, BF, forceStep: null, askHold, Pt, Wd, St, ZONES };
+  window.EF = { forceNext: null, get S() { return S; }, get stats() { return stats; }, offline: (s) => offlineProgress(s), save, B, BF, forceStep: null, askHold, Pt, Wd, St, ZONES, startRest, breakCamp };
 })();

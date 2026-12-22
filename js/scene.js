@@ -704,6 +704,7 @@ const EFX = {
   },
   phaseText(t) { phaseText = t; },
   heroStrike, monStrike,
+  healNum(amt) { number('+' + amt, heroTop(), 'heal'); },   // a quiet +HP over the hero (resting)
   heal(amt, potion) {
     if (potion) H.act = { kind: 'drink', t: 0, dur: 0.5 };
     spawn(heal, { x: H.x, y: GROUND, actor: heroActor(), light: 0.8 });

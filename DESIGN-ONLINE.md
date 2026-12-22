@@ -156,3 +156,9 @@ Each step can be released and tested before the next one starts.
   (`PARTY_HP`, `PARTY_DMG` in game.js). A full party meets 5x HP and 3x damage. These numbers are mine; change them freely.
 - Under the scene: the top bar is the whole party's HP added up, then one bar per member (you red, the others green).
 - The party room is now per friend: `party/<tag>` works from either side while one of you has the other's hero.
+- A lent hero also earns its owner 5% of the battle XP the party gets (a bonus: the borrower keeps all theirs; `XP_SHARE_PCT`
+  in party.js) and the towns the party hears of or first reaches while it is with them (up to 50 a borrow). Both come
+  by mail with the gold. The server caps an owner's XP at 5% of all the XP the borrower gained since the borrow began.
+- A shared town joins the owner's map as a known town (name and size shown), off their base town of that land, at the
+  borrower's walking distance from it. Its route roll is DC 11 with advantage, like a trusted friend's map (my choice).
+  A town whose name the owner already knows is skipped.

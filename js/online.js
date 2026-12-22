@@ -65,10 +65,15 @@
       s.online = s.online || { claimed: [] };
       for (const m of mail) {
         if (s.online.claimed.indexOf(m.id) < 0) {
-          api.addGold(m.gold);
+          if (m.gold) api.addGold(m.gold);
+          if (m.xp) api.addXp(m.xp);
+          const from = (/with (.+)$/.exec(m.note || '') || [])[1] || '';
+          const towns = api.addTowns(m.towns || [], from);
           s.online.claimed.push(m.id); s.online.claimed = s.online.claimed.slice(-50);
-          api.toast('💰 +' + api.fmt(m.gold) + 'g: ' + esc(m.note || 'from a friend'));
+          const parts = [m.gold ? '💰 +' + api.fmt(m.gold) + 'g' : '', m.xp ? '✨ +' + api.fmt(m.xp) + ' XP' : '', towns.length ? '🗺 ' + towns.length + ' town' + (towns.length > 1 ? 's' : '') : ''].filter(Boolean);
+          if (parts.length) api.toast(parts.join(' · ') + ': ' + esc(m.note || 'from a friend'));
           api.save();
+          try { if (towns.length) api.say('Your hero came back with directions to ' + towns.join(', ') + ' (on your Map).'); } catch { /* the journal isn't ready: the towns are on the map anyway */ }
         }
         await api.Sy.api('DELETE', '/api/emberfall/mail/' + m.id);
       }
@@ -214,7 +219,7 @@
       if (check && check.flagged) h += '<p style="color:var(--bad)">Your save failed a check' + (check.reason ? ' (' + esc(check.reason) + ')' : '') + '. You can keep playing, but you\'re left off leaderboards, the market and world-boss rewards ' + (check.kind === 'growth' ? 'until it\'s cleared by hand.' : 'until a later save passes.') + '</p>';
       h += card(hero, true);
       if (social) {
-        h += '<label class="row" style="justify-content:flex-start;gap:8px"><input type="checkbox" data-onlend' + (social.me.lend ? ' checked' : '') + '> Let friends borrow my hero <span class="muted">(you get ' + social.sharePct + '% of the gold they earn with it)</span></label>';
+        h += '<label class="row" style="justify-content:flex-start;gap:8px"><input type="checkbox" data-onlend' + (social.me.lend ? ' checked' : '') + '> Let friends borrow my hero <span class="muted">(you get ' + social.sharePct + '% of the gold they earn with it, 5% of their battle XP, and the towns they find)</span></label>';
         if ((social.lentTo || []).length) {
           h += '<h4>Your hero is adventuring with</h4>' + social.lentTo.map((l) => '<div class="row"><span>' + esc(l.tag) + ' <span class="muted">' + esc(l.hero) + ' · level ' + l.level + '</span>' + unreadTag(l.unread) + '</span><span><button class="btn small" data-onroom="party:' + esc(l.tag) + '">Chat</button> <button class="btn small" data-oncall="' + esc(l.tag) + '">Call home</button></span></div>').join('');
         }
