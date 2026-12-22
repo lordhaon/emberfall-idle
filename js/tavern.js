@@ -318,7 +318,7 @@
       }
       if (p.role === 'barkeep') {   // hot meals from the kitchen
         const Bg = api.bag();
-        h += '<h4>From the kitchen</h4>' + ['sausage', 'boar', 'cake'].map((k) => { const F = Bg.FOODS[k], c = Bg.priceOf(k); return '<div class="row"><span>' + F.icon + ' ' + F.name + ' <span class="muted">have ' + (S().food[k] || 0) + '<br>' + F.text + '</span></span><button class="btn small" data-meal="' + k + '"' + (g < c ? ' disabled' : '') + '>' + fmt(c) + 'g</button></div>'; }).join('');
+        h += '<h4>From the kitchen</h4>' + ['sausage', 'boar', 'cake'].map((k) => { const F = Bg.FOODS[k], c = Bg.priceOf(k); return '<div class="row"><span>' + (window.EFS ? '<img class="coin" src="' + window.EFS.url('f_' + k, 2) + '"> ' : F.icon + ' ') + F.name + ' <span class="muted">have ' + (S().food[k] || 0) + '<br>' + F.text + '</span></span><button class="btn small" data-meal="' + k + '"' + (g < c ? ' disabled' : '') + '>' + fmt(c) + 'g</button></div>'; }).join('');
       }
       if (p.role === 'barkeep') h += '<p class="muted">' + (tr >= SWORN ? 'Your room here: a long rest takes a quarter of the time.' : tr >= TRUSTED ? 'Your room here: a long rest takes half the time.' : 'Trusted barkeeps give you a quicker room at the inn.') + '</p>';
       h += '<p class="muted">' + perkHint(p, tr) + '</p>';

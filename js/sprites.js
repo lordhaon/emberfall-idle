@@ -156,6 +156,22 @@
     i_pants: { pal: { k: OUT, n: '#5a6a8a', N: '#3a4a6a' }, rows: [
       '............', '..kkkkkkkk..', '..kNnnnnnk..', '..knnnnnnk..', '..knnkknnk..', '..knk..knk..',
       '..knk..knk..', '..knk..knk..', '..kNk..kNk..', '..kkk..kkk..', '............', '............'] },
+    // ---- food icons (12x12) ----
+    f_rations: { pal: { k: OUT, n: '#c08a4a', N: '#8b5a2b', s: '#e8dcc0' }, rows: [
+      '....s..s....', '.....ss.....', '.kkkkkskkkk.', 'kNnnnnsnnnnk', 'knnnnnsnnnNk', 'knnnnnsnnnNk',
+      'ksssssssssNk', 'knnnnnsnnnNk', 'knnnnnsnnnNk', 'kNNNNNsNNNNk', '.kkkkkkkkkk.', '............'] },
+    f_stew: { pal: { k: OUT, d: '#3a3a48', D: '#5b6578', o: '#e8643a', O: '#ffb347', w: '#dfe8f0' }, rows: [
+      '....w..w....', '...w..w.....', '....w..w....', '.kkkkkkkkkk.', 'kDOoOooOoODk', '.kddDDDDddk.',
+      '.kdDddddddk.', '.kddddddddk.', '..kddddddk..', '...kkkkkk...', '............', '............'] },
+    f_sausage: { pal: { k: OUT, r: '#b8432c', R: '#e8744a', d: '#7a2a1a', w: '#f4e0c0' }, rows: [
+      '............', '........kkk.', '.......kRRrk', '......kRrrdk', '.....kRrrdk.', '....kwwrdk..',
+      '...kRwwkk...', '..kRrrdk....', '.kRrrdk.....', '.kRrdk......', '.kkkk.......', '............'] },
+    f_boar: { pal: { k: OUT, n: '#8b4a2b', N: '#5a2a1a', o: '#c8733a', w: '#f4f0e0' }, rows: [
+      '............', '..kkkkk.....', '.koonnnk....', 'konnnnnnk...', 'knnnnnnnnk..', 'knnnnnnnNk..',
+      '.knnnnnNNk..', '..kNNNNNkk..', '....kkkkwk..', '........kwkk', '.......kwwwk', '........kwk.'] },
+    f_cake: { pal: { k: OUT, y: '#ffd23a', Y: '#e0a030', w: '#fff3a0', c: '#c88a4a', C: '#9a5a2a' }, rows: [
+      '............', '............', '...kkkkkk...', '..kyywyyyk..', '.kyyyyyyyyk.', '.kYyYyyYyYk.',
+      '.kcYcccYcck.', '.kcccccccCk.', '.kcccccccCk.', '.kCCCCCCCCk.', '..kkkkkkkk..', '............'] },
     i_coin: { pal: { k: OUT, y: '#ffd23a', Y: '#c99a1a', w: '#fff3a0' }, rows: [
       '..kkkk..', '.kywyyk.', 'kywyyyYk', 'kyyyyyYk', 'kyyyyyYk', 'kyyyyYYk', '.kyYYYk.', '..kkkk..'] },
   };

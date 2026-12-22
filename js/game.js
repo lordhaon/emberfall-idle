@@ -1014,13 +1014,21 @@
     for (const k in pre.ammo) { const n = Math.min(pre.ammo[k], (S.res.ammo && S.res.ammo[k]) || 0); if (n) { S.res.ammo[k] -= n; c.res.ammo = c.res.ammo || {}; c.res.ammo[k] = (c.res.ammo[k] || 0) + n; } }
     sfx('equip'); dirty = true; save();
   }
+  // a food tile's card: what it does, and Eat for the meals you eat by hand
+  function foodCard(k) {
+    const F = Bg.FOODS[k], n = S.food[k] || 0, eatable = k === 'sausage' || k === 'cake' || k === 'boar', busy = inFight();
+    const btns = eatable ? [{ text: busy ? 'Eat (not in a fight)' : 'Eat', primary: true, disabled: !n || busy, fn: () => Bg.eat(k) }, { text: 'Close' }] : [{ text: 'Close' }];
+    modal('<div class="foodcard"><img src="' + SP.url('f_' + k, 5) + '" alt=""><div><h3>' + esc(F.name) + '</h3><p class="muted">You have ' + n + (eatable ? '' : ' · eaten automatically') + '</p></div></div><p>' + esc(F.text) + '</p>', btns);
+  }
   // the Bag of Holding: all gear, food, potions and quest items (js/bag.js does space and food)
   function bagPanel() {
     if (!V().isHero) return memberBar() + compBagPanel();
     let h = memberBar() + Bg.headHtml();
     const sorted = V().bag.map((it, i) => [it, i]).sort((a, b) => b[0].rarity - a[0].rarity);
     h += '<div style="display:flex;justify-content:space-between;align-items:center"><h3>Gear (' + V().bag.length + ')</h3><button class="btn small" data-sellall>Sell all Common</button></div>';
-    h += '<div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">No gear.</p>') + '</div>';
+    const foods = Object.keys(Bg.FOODS).filter((k) => S.food[k] > 0);   // food first, as tiles; empty food is hidden
+    h += '<div class="bag">' + foods.map((k) => '<div class="cell food" data-foodcard="' + k + '"><img src="' + SP.url('f_' + k, 4) + '" alt=""><span class="cnt">×' + S.food[k] + '</span><span class="fname">' + Bg.FOODS[k].name + '</span></div>').join('') +
+      (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : (foods.length ? '' : '<p class="muted" style="grid-column:1/-1">No gear.</p>')) + '</div>';
     h += '<p class="muted">✕ = your class can\'t use it.</p>';
     const c = Pt.comp();
     const pots = R.POTIONS.filter((p) => S.res.potions[p.key]).map((p) => '<div class="row"><span><img class="coin" src="' + SP.url('i_potion', 2) + '"> ' + p.name + ' ×' + S.res.potions[p.key] + '<br><span class="muted">' + R.diceText(p.dice, p.bonus) + ' HP, drunk in a fight when you need it</span></span>' + (c ? '<button class="btn small" data-givepot="' + p.key + '">Give ' + esc(c.name) + ' 1</button>' : '') + '</div>').join('');
@@ -1259,7 +1267,7 @@
       for (const k of Object.keys(R.AMMO).sort((a, b) => (uses.indexOf(b) >= 0) - (uses.indexOf(a) >= 0))) out.push(['a' + k, { img: FX.weaponIcon(AMMO_ICON[k] || 'dart', 0, 32), have: (S.res.ammo && S.res.ammo[k]) || '', price: short(R.AMMO[k].price), dim: S.gold < R.AMMO[k].price, color: uses.indexOf(k) >= 0 ? 'var(--ember)' : '' }, { kind: 'ammo', k, inUse: uses.indexOf(k) >= 0 }]);
     }
     if (cat('supplies')) {
-      for (const k of ['rations', 'stew']) { const F = Bg.FOODS[k], pr = Bg.priceOf(k); out.push(['f' + k, { emo: F.icon, have: S.food[k] || '', price: short(pr), dim: !town || S.gold < pr }, { kind: 'food', k, F, pr, town }]); }
+      for (const k of ['rations', 'stew']) { const F = Bg.FOODS[k], pr = Bg.priceOf(k); out.push(['f' + k, { img: SP.url('f_' + k, 4), have: S.food[k] || '', price: short(pr), dim: !town || S.gold < pr }, { kind: 'food', k, F, pr, town }]); }
       const c = Bg.nextGold(); if (c) out.push(['bag', { emo: '🎒', price: short(c), dim: !town || S.gold < c }, { kind: 'bagup', c, town }]);
     }
     return out;
@@ -1285,7 +1293,7 @@
       const A = R.AMMO[d.k];
       h += head(esc(A.name), '', 'A bundle of ' + R.AMMO_BUNDLE + ' · you have ' + ((S.res.ammo && S.res.ammo[d.k]) || 0) + (d.inUse ? ' · in use' : '')) + '<div class="sdbtns">' + btn('data-ammo="' + d.k + '" data-n="5"', '×5 · ' + fmt(A.price * 5) + 'g', false, S.gold < A.price * 5) + btn('data-ammo="' + d.k + '" data-n="1"', 'Buy ' + R.AMMO_BUNDLE + ' for ' + fmt(A.price) + 'g', true, S.gold < A.price) + '</div>';
     } else if (d.kind === 'food') {
-      h += head(d.F.icon + ' ' + esc(d.F.name), '', esc(d.F.text) + ' · you have ' + (S.food[d.k] || 0) + (d.town ? '' : ' · sold in town')) + '<div class="sdbtns">' + btn('data-food="' + d.k + '" data-n="10"', '×10 · ' + fmt(d.pr * 10) + 'g', false, !d.town || S.gold < d.pr * 10) + btn('data-food="' + d.k + '" data-n="1"', 'Buy for ' + fmt(d.pr) + 'g', true, !d.town || S.gold < d.pr) + '</div>';
+      h += head('<img class="coin" src="' + SP.url('f_' + d.k, 2) + '"> ' + esc(d.F.name), '', esc(d.F.text) + ' · you have ' + (S.food[d.k] || 0) + (d.town ? '' : ' · sold in town')) + '<div class="sdbtns">' + btn('data-food="' + d.k + '" data-n="10"', '×10 · ' + fmt(d.pr * 10) + 'g', false, !d.town || S.gold < d.pr * 10) + btn('data-food="' + d.k + '" data-n="1"', 'Buy for ' + fmt(d.pr) + 'g', true, !d.town || S.gold < d.pr) + '</div>';
     } else if (d.kind === 'bagup') {
       h += head('🎒 Bigger bag', '', '+5 slots (now ' + Bg.max() + ')' + (d.town ? '' : ' · sold in town')) + '<div class="sdbtns">' + btn('data-bagup', 'Buy for ' + fmt(d.c) + 'g', true, !d.town || S.gold < d.c) + '</div>';
     }
@@ -1342,6 +1350,7 @@
     };
     p.querySelectorAll('[data-eq]').forEach((c) => c.onclick = () => { const it = V().equip[c.dataset.eq]; if (it) itemModal(it, 'eq'); });
     p.querySelectorAll('[data-bag]').forEach((c) => c.onclick = () => { const i = +c.dataset.bag; itemModal(V().bag[i], 'bag', i); });
+    p.querySelectorAll('[data-foodcard]').forEach((c) => c.onclick = () => foodCard(c.dataset.foodcard));
     p.querySelectorAll('[data-obag]').forEach((c) => c.onclick = () => { const o = partner(), i = +c.dataset.obag; if (o) itemModal(o.bag[i], 'bag', i, o); });
     p.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => { viewId = b.dataset.view; renderPanel(); });
     p.querySelectorAll('[data-mstep]').forEach((b) => b.onclick = () => stepMember(+b.dataset.mstep));
