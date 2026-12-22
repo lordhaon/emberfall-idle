@@ -1,4 +1,4 @@
-// Emberfall Idle — the battle scene, drawn with pixelfx: the zone behind, the hero (race, gear, animated on
+// Emberfall Idle — the battle scene, drawn with pixelfx (being replaced by our own mbfx, effect by effect): the zone behind, the hero (race, gear, animated on
 // pixelfx's skeleton), the monster (pixelfx critters, rigged humanoids, or our own pixelfx-style beasts) and every
 // hit, spell and number as a pixelfx effect. game.js drives it through window.EFX.
 import { createFrame, clearFrame, createFx, composite, poseAt, hex, mix } from '../pixelfx/core/index.js';
@@ -21,34 +21,36 @@ import * as swSmash from '../pixelfx/fx/melee/hammer-smash.js';
 import * as swThrust from '../pixelfx/fx/melee/thrust.js';
 import * as swSweep from '../pixelfx/fx/melee/spear-sweep.js';
 // effects
-import * as fireball from '../pixelfx/fx/fire/fireball.js';
-import * as fireBreath from '../pixelfx/fx/fire/fire-breath.js';
-import * as flamePillar from '../pixelfx/fx/fire/flame-pillar.js';
+// our own engine (mbfx), replacing pixelfx effects one by one
+import { createFx as mbCreateFx } from './mbfx/core.js';
+import * as fireball from './mbfx/fire/fireball.js';
+import * as smallBoom from './mbfx/explosions/small.js';
+import * as bigBoom from './mbfx/explosions/big.js';
+import * as hitSpark from './mbfx/impacts/hit-spark.js';
+import * as critHit from './mbfx/impacts/crit-hit.js';
+import * as bluntHit from './mbfx/impacts/blunt-hit.js';
+import * as hitFlash from './mbfx/impacts/hit-flash.js';
+import * as dmgNum from './mbfx/ui/damage-number.js';
+import * as critNum from './mbfx/ui/crit-number.js';
+import * as fireBreath from './mbfx/spells/fire-breath.js';
+import * as flamePillar from './mbfx/spells/flame-pillar.js';
+import * as frostBreath from './mbfx/spells/frost-breath.js';
+import * as iceLance from './mbfx/spells/ice-lance.js';
+import * as iceShatter from './mbfx/spells/ice-shatter.js';
+import * as magicMissile from './mbfx/spells/magic-missile.js';
+import * as heal from './mbfx/spells/heal.js';
+import * as zapHit from './mbfx/spells/zap-hit.js';
+import * as sparkArc from './mbfx/spells/spark-arc.js';
 import * as campfire from '../pixelfx/fx/fire/campfire.js';
-import * as frostBreath from '../pixelfx/fx/ice/frost-breath.js';
-import * as iceLance from '../pixelfx/fx/ice/ice-lance.js';
-import * as iceShatter from '../pixelfx/fx/ice/ice-shatter.js';
-import * as magicMissile from '../pixelfx/fx/projectiles/magic-missile.js';
-import * as smallBoom from '../pixelfx/fx/explosions/small-explosion.js';
-import * as bigBoom from '../pixelfx/fx/explosions/big-explosion.js';
 import * as shieldBlock from '../pixelfx/fx/impacts/shield-block.js';
-import * as hitSpark from '../pixelfx/fx/impacts/hit-spark.js';
-import * as critHit from '../pixelfx/fx/impacts/crit-hit.js';
-import * as bluntHit from '../pixelfx/fx/impacts/blunt-hit.js';
-import * as hitFlash from '../pixelfx/fx/impacts/hit-flash.js';
 import * as groundSlam from '../pixelfx/fx/impacts/ground-slam.js';
-import * as heal from '../pixelfx/fx/holy/heal.js';
 import * as rage from '../pixelfx/fx/status/rage.js';
 import * as levelUp from '../pixelfx/fx/ui/level-up.js';
-import * as dmgNum from '../pixelfx/fx/ui/damage-number.js';
-import * as critNum from '../pixelfx/fx/ui/crit-number.js';
 import * as poof from '../pixelfx/fx/spawn/poof.js';
 import * as soulRise from '../pixelfx/fx/spawn/soul-rise.js';
 import * as coinDrop from '../pixelfx/fx/spawn/coin-drop.js';
 import * as sporeBurst from '../pixelfx/fx/nature/spore-burst.js';
 import * as acidSplash from '../pixelfx/fx/nature/acid-splash.js';
-import * as zapHit from '../pixelfx/fx/lightning/zap-hit.js';
-import * as sparkArc from '../pixelfx/fx/lightning/spark-arc.js';
 import * as lifeSteal from '../pixelfx/fx/shadow/life-steal.js';
 import * as stunned from '../pixelfx/fx/status/stunned.js';
 import * as poisoned from '../pixelfx/fx/status/poisoned.js';
@@ -242,15 +244,17 @@ function monOffset() { return -Math.sin(Math.min(1, M.lunge) * Math.PI) * 14 + (
 
 // ---------- live effects ----------
 const live = [];
+// our effects (mbfx modules) run on our engine, the rest still on pixelfx; both draw into the same frame
+const makeFx = (mod, o) => (mod.mbfx ? mbCreateFx(mod, o) : createFx(mod, o));
 function spawn(mod, o, extra = {}) {
-  const f = createFx(mod, o);
+  const f = makeFx(mod, o);
   live.push({ f, ...extra, age: 0 });
   return f;
 }
 // a bolt flying from a to b, then onArrive; mod is drawn heading right, flipped to go left
 function bolt(mod, a, b, speed, o, onArrive) {
   const dir = b[0] >= a[0] ? 1 : -1;
-  const f = createFx(mod, { ...o, x: a[0], y: a[1], flip: dir < 0 });
+  const f = makeFx(mod, { ...o, x: a[0], y: a[1], flip: dir < 0 });
   const dist = Math.hypot(b[0] - a[0], b[1] - a[1]), T = dist / speed;
   live.push({ f, age: 0, move(e) {
     const u = Math.min(1, e.age / T);
@@ -260,9 +264,10 @@ function bolt(mod, a, b, speed, o, onArrive) {
   return f;
 }
 function number(text, at, kind) {
-  if (kind === 'crit') return spawn(critNum, { x: at[0], y: at[1], text: String(text), label: 'CRIT', light: 0.6 });
+  // ours: centred on x, bottom on y
+  if (kind === 'crit') return spawn(critNum, { x: at[0], y: at[1] + 6, text: String(text), label: 'CRIT' });
   const pal = kind === 'heal' ? PAL.green : kind === 'miss' ? PAL.grey : kind === 'out' ? PAL.gold : kind === 'frost' ? PAL.frost : null;
-  const o = { x: at[0] - 6, y: at[1] + 10, text: String(text), light: 0.5 };
+  const o = { x: at[0], y: at[1] + 4, text: String(text) };
   if (pal) o.palette = pal;
   return spawn(dmgNum, o);
 }
@@ -309,7 +314,7 @@ function heroStrike(info, onHit) {
   if (kind === 'arrow' || kind === 'throw') {
     H.act = { kind: 'cast', track: castTrack(H.who), t: 0, dur: 0.6, fireAt: 0.22, fired: false, fire: () => {
       const a = hand(), b = monCenter();
-      bolt(iceLance, a, b, kind === 'throw' ? 260 : 400, { length: kind === 'throw' ? 9 : 16, light: 0.15, palette: PAL.grey, arc: kind === 'throw' ? 10 : 3 }, done);
+      bolt(iceLance, a, b, kind === 'throw' ? 260 : 400, { length: kind === 'throw' ? 9 : 16, arrow: true, palette: PAL.grey, arc: kind === 'throw' ? 10 : 3 }, done);
     } };
     return;
   }
@@ -666,7 +671,7 @@ function allyStrike(key, info, onHit) {
   };
   if (!a) { land(); return; }
   if (info.fx === 'arrow' || info.fx === 'throw') {
-    a.act = { t: 0, dur: 0.5, reach: 3, hitAt: 0.15, fired: false, onHit: () => { const h = [a.x + 10, GROUND - 22], b = monCenter(); bolt(iceLance, h, b, info.fx === 'throw' ? 260 : 400, { length: info.fx === 'throw' ? 9 : 16, light: 0.15, palette: PAL.grey, arc: info.fx === 'throw' ? 10 : 3 }, land); } };
+    a.act = { t: 0, dur: 0.5, reach: 3, hitAt: 0.15, fired: false, onHit: () => { const h = [a.x + 10, GROUND - 22], b = monCenter(); bolt(iceLance, h, b, info.fx === 'throw' ? 260 : 400, { length: info.fx === 'throw' ? 9 : 16, arrow: true, palette: PAL.grey, arc: info.fx === 'throw' ? 10 : 3 }, land); } };
   } else if (info.fx && info.fx !== 'melee') {
     a.act = { t: 0, dur: 0.5, reach: 3, hitAt: 0.15, fired: false, onHit: () => { const h = [a.x + 10, GROUND - 22], b = monCenter(); bolt(fireball, h, b, 240, { radius: 3, light: 0.8 }, land); } };
   } else a.act = { t: 0, dur: 0.5, reach: Math.max(0, M.x - a.x - 40), hitAt: 0.25, fired: false, onHit: land };

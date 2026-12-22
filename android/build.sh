@@ -10,6 +10,7 @@ export ANDROID_HOME="${ANDROID_HOME:-$LOCALAPPDATA/Android/Sdk}"
 rm -rf www-assets && mkdir -p www-assets/www/js
 cp ../index.html www-assets/www/
 cp ../js/*.js www-assets/www/js/
+cp -r ../js/mbfx www-assets/www/js/   # our own effects engine
 # pixelfx (MIT): the engine and the effects the scene uses, with its license
 mkdir -p www-assets/www/pixelfx
 cp -r ../pixelfx/core ../pixelfx/fx ../pixelfx/LICENSE.txt ../pixelfx/NOTICE.md www-assets/www/pixelfx/
