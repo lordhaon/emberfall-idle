@@ -1020,20 +1020,38 @@
     const btns = eatable ? [{ text: busy ? 'Eat (not in a fight)' : 'Eat', primary: true, disabled: !n || busy, fn: () => Bg.eat(k) }, { text: 'Close' }] : [{ text: 'Close' }];
     modal('<div class="foodcard"><img src="' + SP.url('f_' + k, 5) + '" alt=""><div><h3>' + esc(F.name) + '</h3><p class="muted">You have ' + n + (eatable ? '' : ' · eaten automatically') + '</p></div></div><p>' + esc(F.text) + '</p>', btns);
   }
+  // one potion between you and a party member (a friend can only hand back what you gave)
+  function movePot(c, k, give) {
+    const from = give ? S.res.potions : c.res.potions, to = give ? c.res.potions : S.res.potions;
+    if (!(from[k] > 0)) return false;
+    if (give ? Pt.bagUsed(c) >= Pt.BAG_SLOTS && !(to[k] % 20) : Bg.full() && !(to[k] % 20)) { toast('No room'); return false; }
+    if (c.src === 'friend') { if (give) Pt.lendPotion(c, k, 1); else if (!(c.given && c.given[k] > 0)) return false; else Pt.lendPotion(c, k, -1); }
+    from[k]--; to[k] = (to[k] || 0) + 1; sfx('equip'); dirty = true; save(); return true;
+  }
+  const potShort = (p) => p.name.replace('Potion of ', '').replace(' Healing', '');
+  // a potion tile's card: what it heals, and Give 1 to your companion (the card stays open to give more)
+  function potCard(k) {
+    const p = R.POTIONS.find((x) => x.key === k), n = S.res.potions[k] || 0, c = Pt.comp();
+    if (!n) { closeModal(); return; }
+    const btns = (c ? [{ text: 'Give ' + c.name + ' 1', primary: true, keep: true, fn: () => { movePot(c, k, true); potCard(k); } }] : []).concat([{ text: 'Close' }]);
+    modal('<div class="foodcard"><img src="' + SP.url('i_potion', 5) + '" alt=""><div><h3>' + esc(p.name) + '</h3><p class="muted">You have ' + n + (c ? ' · ' + esc(c.name) + ' has ' + (c.res.potions[k] || 0) : '') + '</p></div></div><p>Heals ' + R.diceText(p.dice, p.bonus) + ' HP. Drunk in a fight when you need it.</p>', btns);
+  }
   // the Bag of Holding: all gear, food, potions and quest items (js/bag.js does space and food)
   function bagPanel() {
     if (!V().isHero) return memberBar() + compBagPanel();
     let h = memberBar() + Bg.headHtml();
     const sorted = V().bag.map((it, i) => [it, i]).sort((a, b) => b[0].rarity - a[0].rarity);
     h += '<div style="display:flex;justify-content:space-between;align-items:center"><h3>Gear (' + V().bag.length + ')</h3><button class="btn small" data-sellall>Sell all Common</button></div>';
-    const foods = Object.keys(Bg.FOODS).filter((k) => S.food[k] > 0);   // food first, as tiles; empty food is hidden
-    h += '<div class="bag">' + foods.map((k) => '<div class="cell food" data-foodcard="' + k + '"><img src="' + SP.url('f_' + k, 4) + '" alt=""><span class="cnt">×' + S.food[k] + '</span><span class="fname">' + Bg.FOODS[k].name + '</span></div>').join('') +
-      (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : (foods.length ? '' : '<p class="muted" style="grid-column:1/-1">No gear.</p>')) + '</div>';
+    h += '<div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">No gear.</p>') + '</div>';
     h += '<p class="muted">✕ = your class can\'t use it.</p>';
     const c = Pt.comp();
-    const pots = R.POTIONS.filter((p) => S.res.potions[p.key]).map((p) => '<div class="row"><span><img class="coin" src="' + SP.url('i_potion', 2) + '"> ' + p.name + ' ×' + S.res.potions[p.key] + '<br><span class="muted">' + R.diceText(p.dice, p.bonus) + ' HP, drunk in a fight when you need it</span></span>' + (c ? '<button class="btn small" data-givepot="' + p.key + '">Give ' + esc(c.name) + ' 1</button>' : '') + '</div>').join('');
     const ammo = Object.keys(R.AMMO).filter((k) => S.res.ammo && S.res.ammo[k] > 0).map((k) => '<div class="row"><span>🏹 ' + R.AMMO[k].name + ' ×' + S.res.ammo[k] + '</span>' + (c && c.src !== 'friend' ? '<button class="btn small" data-giveammo="' + k + '">Give ' + esc(c.name) + ' ' + Math.min(R.AMMO_BUNDLE, S.res.ammo[k]) + '</button>' : '') + '</div>').join('');
-    h += Bg.consumablesHtml((pots || '<p class="muted">No potions. The Shop sells them.</p>') + (ammo ? '<h4>Ammunition</h4>' + ammo : ''));
+    // food and potions: their own tile sections; empty kinds are hidden
+    const foods = Object.keys(Bg.FOODS).filter((k) => S.food[k] > 0), potTiles = R.POTIONS.filter((p) => S.res.potions[p.key] > 0);
+    const tile = (attr, img, n, name) => '<div class="cell food" ' + attr + '><img src="' + img + '" alt=""><span class="cnt">×' + n + '</span><span class="fname">' + name + '</span></div>';
+    const foodSec = foods.length ? '<h4>Food</h4><div class="bag">' + foods.map((k) => tile('data-foodcard="' + k + '"', SP.url('f_' + k, 4), S.food[k], Bg.FOODS[k].name)).join('') + '</div>' : '';
+    const potSec = potTiles.length ? '<h4>Potions</h4><div class="bag">' + potTiles.map((p) => tile('data-potcard="' + p.key + '"', SP.url('i_potion', 4), S.res.potions[p.key], potShort(p))).join('') + '</div>' : '';
+    h += Bg.consumablesHtml(foodSec + potSec + (ammo ? '<h4>Ammunition</h4>' + ammo : ''));
     const qi = S.quests.log.filter((q) => q.kind === 'collect' && q.accepted && !q.claimed).map((q) => [q.title.replace('Collect: ', ''), Math.min(q.have, q.need), q.need]);
     h += Bg.questItemsHtml(qi);
     h += partsHtml();
@@ -1367,12 +1385,9 @@
     const rp = p.querySelector('[data-reapply]'); if (rp) rp.onclick = () => { const c = viewed(); if (c) reapply(c); };
     p.querySelectorAll('[data-givepot],[data-takepot],[data-vgivepot]').forEach((b) => b.onclick = () => {
       const c = b.dataset.givepot ? Pt.comp() : viewed(); if (!c) return;
-      const k = b.dataset.givepot || b.dataset.takepot || b.dataset.vgivepot, give = !b.dataset.takepot, from = give ? S.res.potions : c.res.potions, to = give ? c.res.potions : S.res.potions;
-      if (!(from[k] > 0)) return;
-      if (give ? Pt.bagUsed(c) >= Pt.BAG_SLOTS && !(to[k] % 20) : Bg.full() && !(to[k] % 20)) { toast('No room'); return; }
-      if (c.src === 'friend') { if (give) Pt.lendPotion(c, k, 1); else if (!(c.given && c.given[k] > 0)) return; else Pt.lendPotion(c, k, -1); }
-      from[k]--; to[k] = (to[k] || 0) + 1; sfx('equip'); dirty = true; save();
+      movePot(c, b.dataset.givepot || b.dataset.takepot || b.dataset.vgivepot, !b.dataset.takepot);
     });
+    p.querySelectorAll('[data-potcard]').forEach((c) => c.onclick = () => potCard(c.dataset.potcard));
     // ammunition moves between you and your companion a bundle at a time
     p.querySelectorAll('[data-giveammo],[data-takeammo],[data-vgiveammo]').forEach((b) => b.onclick = () => {
       const give = !b.dataset.takeammo, k = b.dataset.giveammo || b.dataset.takeammo || b.dataset.vgiveammo, c = b.dataset.giveammo ? Pt.comp() : viewed(); if (!c) return;

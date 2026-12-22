@@ -145,10 +145,10 @@
     }
     function consumablesHtml(potionRow) {
       const s = S(), f = s.food;
-      // food itself is shown as tiles in the bag grid (game.js)
+      // food, potions and ammunition come in from game.js (food and potions as tiles)
       let h = statusHtml();
       if (!f.rations) h += '<p class="lock">No rations! Buy some at a town Shop before the road.</p>';
-      h += '<h4>Potions</h4>' + potionRow;
+      h += potionRow || '';
       return h;
     }
     function questItemsHtml(items) {
