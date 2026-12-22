@@ -1065,11 +1065,12 @@
     } }];
   }
   // which party member the Hero tab shows: you or your companion
-  function memberBar() {
+  function memberBar(card) {
     const ms = Pt.members(); if (!ms.length) { viewId = 'hero'; return ''; }
     if (!viewed()) viewId = 'hero';
-    return '<div class="subtabs members"><button class="mstep" data-mstep="-1" aria-label="Previous member">◀</button><button data-view="hero"' + (viewId === 'hero' ? ' class="on"' : '') + '>🛡 ' + esc(S.name) + '</button>' +
+    const row = '<div class="subtabs members"><button class="mstep" data-mstep="-1" aria-label="Previous member">◀</button><button data-view="hero"' + (viewId === 'hero' ? ' class="on"' : '') + '>🛡 ' + esc(S.name) + '</button>' +
       ms.map((c) => { const id = c.src === 'friend' ? c.id : 'comp'; return '<button data-view="' + esc(id) + '"' + (viewId === id ? ' class="on"' : '') + '>' + (c.src === 'friend' ? '🤝 ' : '⚔ ') + esc(c.name) + '</button>'; }).join('') + '<button class="mstep" data-mstep="1" aria-label="Next member">▶</button></div>';
+    return card ? row.replace(/data-view=/g, 'data-cview=').replace(/data-mstep=/g, 'data-cstep=') : row;
   }
   // step to the previous or next party member, keeping the Hero/Gear/Bag page (the user's pick 2026-12-22: arrows and swipe)
   function stepMember(d) {
@@ -1077,6 +1078,22 @@
     if (ids.length < 2) return;
     viewId = ids[(ids.indexOf(viewId) + d + ids.length) % ids.length]; renderPanel();
   }
+  // the item card follows the member too: the same item, compared for whoever you step to (the user's pick 2026-12-22)
+  let cardAgain = null;
+  function cardStep(d, id) {
+    if (!cardAgain) return;
+    if (id) { viewId = id; renderPanel(); } else stepMember(d);
+    cardAgain();
+  }
+  (function swipeCard() {
+    const box = $('modalBox'); let sx = 0, sy = 0, st = 0;
+    box.addEventListener('touchstart', (e) => { const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now(); }, { passive: true });
+    box.addEventListener('touchend', (e) => {
+      const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+      if (!box.querySelector('[data-cstep]') || Date.now() - st > 600 || Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
+      cardStep(dx < 0 ? 1 : -1);
+    }, { passive: true });
+  })();
   // owner: whose bag it is in (default the member the tab shows)
   // pick: which of its slots to compare with and equip to (two rings, two earrings, main/off-hand/ranged)
   function itemModal(it, from, idx, owner, pick) {
@@ -1084,7 +1101,9 @@
     const ps0 = R.posFor(it); if (ps0.indexOf(pick) < 0) pick = defaultPos(it);
     const eq = V().equip[from === 'bag' ? pick : posOf(it)];
     let h = '<h3 style="color:' + R.RARITIES[it.rarity].color + '">' + esc(it.name) + '</h3><p class="muted">' + R.RARITIES[it.rarity].name + ' ' + R.SLOT_NAMES[it.slot] + ' · sells for ' + it.value + 'g</p><p>' + propsText(it) + '</p>';
+    cardAgain = null;
     if (from === 'bag') {
+      h = memberBar(true) + h;
       const why = R.canUse(V().cls, it);
       if (why) h += '<p style="color:var(--bad)">' + esc(why) + '.</p>';
       else {
@@ -1124,6 +1143,10 @@
       if (ps.indexOf('offhand') >= 0) { const ow = R.offhandWhy(V().equip.weapon, it); if (ow) h += '<p class="muted">Off-hand: ' + esc(ow) + '.</p>'; }
       modal(h, btns);
       $('modalBox').querySelectorAll('[data-cmppos]').forEach((b) => b.onclick = () => itemModal(it, from, idx, owner, b.dataset.cmppos));
+      const own = owner;
+      cardAgain = () => { if (own.bag[idx] === it) itemModal(it, from, idx, own, pick); else closeModal(); };
+      $('modalBox').querySelectorAll('[data-cstep]').forEach((b) => b.onclick = () => cardStep(+b.dataset.cstep));
+      $('modalBox').querySelectorAll('[data-cview]').forEach((b) => b.onclick = () => cardStep(0, b.dataset.cview));
     } else {
       const fc = viewed(), lentPos = it.temp ? posOf(it) : null;
       if (it.temp) h += '<p class="muted">Your gear, lent to ' + esc(fc.name) + '.' + (fc.aside && fc.aside[lentPos] ? ' Their ' + esc(fc.aside[lentPos].name) + ' goes back on when you take it.' : '') + ' It comes back to your bag when they go home.</p>';
