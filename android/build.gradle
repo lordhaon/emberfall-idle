@@ -13,8 +13,8 @@ android {
         applicationId 'com.midnightbitworks.emberfall'
         minSdk 24
         targetSdk 35
-        versionCode 18
-        versionName '0.1.17'
+        versionCode 19
+        versionName '0.1.18'
         // AdMob: Google's test IDs until real ones are set in keystore.properties (admobApp, admobRewarded)
         manifestPlaceholders = [admobApp: ks.getProperty('admobApp', 'ca-app-pub-3940256099942544~3347511713')]
         // the Midnight Bitworks account (midnightbitworks.com): Google sign-in asks for a token for the site's web client ID (public, not a secret)

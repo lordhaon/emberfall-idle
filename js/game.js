@@ -426,6 +426,8 @@
     if (left <= 0) { finishRest(); return; }
     const sec = Math.ceil(left / 1000);
     if (Math.random() < 0.03) sfx('crackle');
+    // a rest from before 0.1.17 (or another device's older app) has no plan: make one now, over the time that's left
+    if (!S.rest.heal) { S.rest.from = Date.now(); S.rest.heal = restPlan(S.rest.kind); }
     // HP coming back: the bars fill, with a green +HP over each member every few seconds
     if (S.rest.heal && (!restPop || Date.now() - restPop > 2500)) {
       restPop = Date.now();
