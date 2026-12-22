@@ -707,7 +707,7 @@
     dirty = false;
     const p = $('panel');
     const html = tab === 'hero' ? heroTabs() + (heroSub === 'gear' ? gearPanel() : heroSub === 'bag' ? bagPanel() : heroSub === 'quests' ? Wd.panelQuests() : V().isHero ? memberBar() + heroPanel() : memberBar() + compHeroPanel())
-      : tab === 'party' ? Pt.panelHtml() : tab === 'map' ? (S.travel.at != null && hallOpen ? Pt.hallHtml() : tavernOpen && S.travel.at != null ? Tv.html() : (tavernOpen = hallOpen = false, Wd.panelMap())) : tab === 'shop' ? shopPanel() : menuPanel();
+      : tab === 'party' ? Pt.panelHtml() : tab === 'map' ? (S.travel.at != null && hallOpen ? Pt.hallHtml() : tavernOpen && S.travel.at != null ? Tv.html() : (tavernOpen = hallOpen = false, Wd.panelMap())) : tab === 'shop' ? shopPanel() : tab === 'online' ? On.html() : menuPanel();
     if (html === lastPanel) return;
     lastPanel = html;
     p.innerHTML = html;
@@ -716,6 +716,7 @@
     if (tab === 'hero' && heroSub === 'quests') Wd.bindQuests(p);
     if (tab === 'map') { if (hallOpen) Pt.bindHall(p); else if (tavernOpen) Tv.bind(p); else Wd.bindMap(p); }
     if (tab === 'party') Pt.bindPanel(p);
+    if (tab === 'online') On.bind(p);
   }
   const avgTurn = (s) => {
     let per = R.avgDice(s.dice, s.dmgBonus) + (s.fireDice ? s.fireDice * 3.5 : 0);
@@ -1044,6 +1045,7 @@
     if (BF.on) return;
     $('app').classList.remove('collapsed'); FX.size();
     tab = t; lastPanel = '';
+    if (t === 'online') On.open();
     document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === t));
     renderPanel();
   }
@@ -1227,6 +1229,23 @@
   // ---------- the world: zone maps and the quest board (js/world.js) ----------
   // the Midnight Bitworks account in the Android app: Google sign-in and save sync (js/sync.js)
   const Sy = window.EFSync({ save: () => save(), refresh: () => { dirty = true; }, modal: (h, b) => modal(h, b), esc });
+  // the Online tab: hero tag and profile cards (js/online.js)
+  const picCache = {};
+  const On = window.EFOnline({ Sy, esc, fmt, refresh: () => { dirty = true; }, heroName: () => (S && S.name) || '',
+    heroLine: (c) => (R.RACES[c.race] ? R.raceLabel(c.race, c.sub) + ' ' : '') + (R.CLASSES[c.cls] ? R.CLASSES[c.cls].name : '') + ' · level ' + c.level,
+    // another hero's picture, from their card's gear (same rules as lookSpec)
+    portrait: (c) => {
+      if (!R.RACES[c.race] || !R.CLASSES[c.cls]) return '';
+      const key = JSON.stringify([c.race, c.sub, c.cls, c.gear]);
+      if (picCache[key]) return picCache[key];
+      const g = {};
+      for (const it of c.gear || []) g[it.slot] = { base: it.base, rarity: it.rarity };
+      g.ring = g.ring1 || g.ring2;
+      if (g.offhand && R.WEAPONS[g.offhand.base]) { g.offWeapon = g.offhand; delete g.offhand; }
+      const sub = c.race === 'dragonborn' && R.RACES.dragonborn.sub[c.sub];
+      try { return (picCache[key] = FX.portrait({ race: c.race, sub: c.sub, cls: c.cls, scale: sub ? sub.color : undefined, gear: g }, 2, 0).toDataURL()); }
+      catch (e) { return ''; }
+    } });
   // the Bag of Holding: space, food and exhaustion (js/bag.js)
   const Bg = window.EFBag({
     R, esc, fmt, toast, sfx, save,

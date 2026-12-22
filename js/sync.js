@@ -135,6 +135,26 @@
       setInterval(() => { if (!document.hidden) tick(false); }, 30000);
       document.addEventListener('visibilitychange', () => { if (document.hidden) tick(true); else check(); });
     }
-    return { on, html, bind, blocked: () => blocked, signedIn: () => !!account(), signIn: () => on && app.signIn() };
+    // the online features' calls (js/online.js): through the app on a phone, straight to the site on the website
+    // (the game runs at midnightbitworks.com/g/emberfall/, so the sign-in cookie comes along). Anywhere else: none.
+    let web = null;   // null: not checked yet; false: no site here; true: on the site
+    async function api2(method, path, body) {
+      if (on) return call(method, path, body);
+      try {
+        const r = await fetch(path, { method, credentials: 'same-origin', headers: Object.assign({ Accept: 'application/json' }, method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-MB': '1' }), body: body == null ? undefined : JSON.stringify(body) });
+        let b = null; try { b = await r.json(); } catch (e) { /* not JSON */ }
+        return { status: r.status, ok: r.ok, body: b };
+      } catch (e) { return { status: 0, ok: false, body: null }; }
+    }
+    // 'app' (signed in on the phone), 'web' (signed in on the website), 'out' (could sign in), 'none' (no site here)
+    async function where() {
+      if (on) return account() ? 'app' : 'out';
+      if (web === false) return 'none';
+      const r = await api2('GET', '/api/me?soft=1');
+      if (!r.body || typeof r.body !== 'object') { web = false; return 'none'; }
+      web = true;
+      return r.body.signedIn === false ? 'out' : 'web';
+    }
+    return { on, html, bind, blocked: () => blocked, signedIn: () => !!account(), signIn: () => on && app.signIn(), api: api2, where };
   };
 })(window);

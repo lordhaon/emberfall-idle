@@ -202,6 +202,13 @@
   input[type=text] { width: 100%; padding: 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; }
   .dice { color: var(--dim); font-size: 11px; }
   label.tog { display: flex; align-items: center; gap: 8px; }
+  /* the Online tab: profile cards */
+  .ocard { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+  .otag { font-family: "Courier New", ui-monospace, monospace; font-weight: 700; color: var(--ember2); margin-bottom: 4px; }
+  .ohead { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
+  .ohead img { width: 64px; height: 60px; image-rendering: pixelated; background: #0a070c; border: 1px solid var(--line); border-radius: 4px; flex: none; object-fit: contain; }
+  .ogear { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; margin-top: 6px; }
+  #panel details summary { cursor: pointer; }
 
   /* wide screens (the website on a computer): the scene as a big game window, the tabs in a sidebar on the right.
      game.js adds .wide to #app when the window is at least 1000 x 560; phones never get it */
@@ -254,6 +261,7 @@
     <button data-tab="party"><b>👥</b><small>Party</small></button>
     <button data-tab="map"><b>🗺️</b><small>Map</small></button>
     <button data-tab="shop"><b>⚖️</b><small>Shop</small></button>
+    <button data-tab="online"><b>🌐</b><small>Online</small></button>
     <button data-tab="menu"><b>⚙️</b><small>Menu</small></button>
   </div>
   <div id="create"></div>
