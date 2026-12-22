@@ -92,9 +92,10 @@
       const g = pick(opts); g.until = by.getTime(); g.days = label;
       return g;
     }
-    const statsOf = (c) => c.src === 'friend'
-      ? R.heroStats({ cls: c.cls, race: c.race, sub: c.sub, level: friendLevel(c), scores: friendScores(c), equip: cappedEquip(c.equip, friendLevel(c)) })
-      : R.heroStats({ cls: c.cls, race: c.race, sub: c.sub, level: S().level, scores: c.scores, equip: c.equip });
+    // eq: other gear to try (the gear card's comparison); default what they wear
+    const statsOf = (c, eq) => c.src === 'friend'
+      ? R.heroStats({ cls: c.cls, race: c.race, sub: c.sub, level: friendLevel(c), scores: friendScores(c), equip: cappedEquip(eq || c.equip, friendLevel(c)) })
+      : R.heroStats({ cls: c.cls, race: c.race, sub: c.sub, level: S().level, scores: c.scores, equip: eq || c.equip });
     // ---------- a friend's hero, held to the party (the user's picks 2026-12-22) ----------
     // it fights at the lower of its owner's level and yours (a hero borrowed before its level was sent: yours)
     const friendLevel = (c) => Math.max(1, Math.min(S().level, c.level || S().level));

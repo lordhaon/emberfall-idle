@@ -367,7 +367,7 @@
     } else {
       Bg.restEnd('long', r.stew, sim); recalc();
       C.longRest(S.res, stats); Pt.rest('long'); if (!sim) FX.setAllies(Pt.sceneList());
-      if (!sim) Wd.say((r.morning ? 'Morning: ' + Wd.timeText() + '. ' : '') + 'Long rest over: hit points, spells and abilities restored.', 'g');
+      if (!sim) Wd.say((r.morning ? 'Morning: ' + Wd.timeText() + '. ' : '') + 'Long rest over: hit points, spells and abilities restored (' + [S.name + ' ' + S.res.hp + '/' + C.maxHp(stats, S.res)].concat(Pt.members().map((c) => c.name + ' ' + c.res.hp + '/' + C.maxHp(Pt.statsOf(c), c.res))).join(', ') + ').', 'g');
     }
     if (!sim) { B.heroHpShown = S.res.hp; resume(); save(); }
   }
@@ -856,26 +856,69 @@
     if (slot === 'offhand') return FX.weaponIcon('shield', it ? it.rarity : 0, 32);
     return SP.url('i_' + slot, 4);
   }
-  function cellHtml(it, attrs, label) {
+  function cellHtml(it, attrs, label, v) {
     if (!it) return '<div class="cell empty" ' + (attrs || '') + '><img src="' + itemIcon(null, label) + '" alt=""><span class="lbl">' + R.POS_NAMES[label] + '</span></div>';
-    const up = isUpgrade(it) ? '<span class="up">▲</span>' : '', bad = R.canUse(V().cls, it) ? '<span class="up" style="color:var(--bad)">✕</span>' : '';
+    const up = isUpgrade(it, v) ? '<span class="up">▲</span>' : '', bad = R.canUse((v || V()).cls, it) ? '<span class="up" style="color:var(--bad)">✕</span>' : '';
     return '<div class="cell" style="border-color:' + R.RARITIES[it.rarity].color + '" ' + (attrs || '') + '><img src="' + itemIcon(it) + '" alt="">' + (bad || up) + '</div>';
   }
   // the hero's numbers if this item were worn instead of what is in its slot
   // where it would go: the first empty place it fits, else the first
   const posOf = (it) => R.SLOTS.find((k) => V().equip[k] === it);
-  const defaultPos = (it) => { const ps = R.posFor(it); return it.slot === 'weapon' ? 'weapon' : ps.find((k) => !V().equip[k]) || ps[0]; };
-  function withItem(it, pos) {
-    const eq = Object.assign({}, V().equip); eq[pos || defaultPos(it)] = it;
-    const v = V(); return R.heroStats({ cls: v.cls, race: v.race, sub: v.sub, level: S.level, scores: v.scores, equip: eq });
+  const defaultPos = (it, v) => { v = v || V(); const ps = R.posFor(it); return it.slot === 'weapon' ? 'weapon' : ps.find((k) => !v.equip[k]) || ps[0]; };
+  function withItem(it, pos, v) {
+    v = v || V();
+    const eq = Object.assign({}, v.equip); eq[pos || defaultPos(it, v)] = it;
+    return v.isHero ? R.heroStats({ cls: v.cls, race: v.race, sub: v.sub, level: S.level, scores: v.scores, equip: eq }) : Pt.statsOf(v.c, eq);
+  }
+  // ---------- the gear card's comparison (the user's picks 2026-12-22) ----------
+  // one table of bonuses: what is worn there now, this item, the change; then any ability score the swap changes
+  // (with its modifier); then the numbers that come out of it
+  const BONUS_ROWS = [['magic', 'To hit & damage'], ['fire', 'Fire damage'], ['ac', 'AC'], ['str', 'STR'], ['dex', 'DEX'], ['con', 'CON'], ['int', 'INT'], ['wis', 'WIS'], ['cha', 'CHA'], ['gold', 'Gold found'], ['xp', 'XP']];
+  const bonusVal = (k, v) => v ? '+' + v + (k === 'fire' ? 'd6' : k === 'gold' || k === 'xp' ? '%' : '') : '–';
+  const goodBad = (d) => 'color:' + (d > 0 ? 'var(--good)' : d < 0 ? 'var(--bad)' : 'var(--text)');
+  const signed = (d) => (d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d);
+  function swapHtml(it, v) {
+    v = v || V();
+    const pos = defaultPos(it, v), worn = v.equip[pos], now = v.stats, then = withItem(it, pos, v);
+    const wp = (worn && worn.props) || {}, np = it.props || {};
+    let h = '<p class="muted">' + (worn ? 'In place of ' + rarSpan(worn) + (baseText(worn) ? ': ' + esc(baseText(worn)) : '') : 'Nothing worn there now') + '</p>';
+    const rows = BONUS_ROWS.filter(([k]) => wp[k] || np[k]);
+    if (rows.length) {
+      h += '<table class="cmp"><tr><th>Bonus</th><th>Wearing</th><th>This</th><th>Change</th></tr>' + rows.map(([k, n]) => {
+        const d = (np[k] || 0) - (wp[k] || 0);
+        return '<tr><td class="muted">' + n + '</td><td>' + bonusVal(k, wp[k]) + '</td><td>' + bonusVal(k, np[k]) + '</td><td style="' + goodBad(d) + '">' + (d ? signed(d) + (k === 'fire' ? 'd6' : k === 'gold' || k === 'xp' ? '%' : '') : 'same') + '</td></tr>';
+      }).join('') + '</table>';
+    } else h += '<p class="muted">Neither has a magic bonus.</p>';
+    const sc = R.ABILITIES.filter((a) => now.scores[a] !== then.scores[a]);
+    h += '<h3>' + (v.isHero ? 'Your' : esc(v.name) + '\'s') + ' numbers if ' + (v.isHero ? 'you swap' : 'they swap') + '</h3>';
+    h += sc.map((a) => {
+      const d = then.scores[a] - now.scores[a], md = then.mods[a] - now.mods[a];
+      return '<div class="row"><span class="muted">' + R.ABILITY_NAMES[a] + ' score</span><span>' + now.scores[a] + ' → <b style="' + goodBad(d) + '">' + then.scores[a] + '</b> <span class="muted">(modifier ' + sign(now.mods[a]) + ' → ' + sign(then.mods[a]) + (md ? '' : ', no change') + ')</span></span></div>';
+    }).join('');
+    h += compareKeys(now, then).map(([n, a, b]) => {
+      const d = Math.round((b - a) * 10) / 10;
+      return '<div class="row"><span class="muted">' + n + '</span><span>' + a + ' → <b style="' + goodBad(d) + '">' + b + '</b></span></div>';
+    }).join('');
+    return h;
+  }
+  // one short line for another party member: only the numbers that change
+  // v: a party member's view (HERO_VIEW or memberView(c))
+  function swapLine(it, v) {
+    const c = v;
+    const why = R.canUse(c.cls, it);
+    if (why) return '<div class="row"><span>' + esc(c.name) + '</span><span class="muted">can\'t use it</span></div>';
+    const then = withItem(it, null, v);
+    const ch = compareKeys(v.stats, then).map(([n, a, b]) => [n, Math.round((b - a) * 10) / 10]).filter(([, d]) => d);
+    return '<div class="row"><span>' + esc(c.name) + '</span><span>' + (ch.length ? ch.map(([n, d]) => n + ' <b style="' + goodBad(d) + '">' + signed(d) + '</b>').join(', ') : '<span class="muted">no change</span>') + '</span></div>';
   }
   function compareKeys(a, b) {
     return [['AC', a.ac, b.ac], ['To hit', a.toHit, b.toHit], ['Dmg/turn', avgTurn(a), avgTurn(b)], ['Max HP', a.maxHp, b.maxHp]]
       .concat(a.cls === 'wizard' ? [['Spell DC', a.spellDC, b.spellDC]] : []);
   }
-  function isUpgrade(it) {
-    if (posOf(it) || R.canUse(V().cls, it)) return false;
-    const now = V().stats, then = withItem(it);
+  function isUpgrade(it, v) {
+    v = v || V();
+    if (posOf(it) || R.canUse(v.cls, it)) return false;
+    const now = v.stats, then = withItem(it, null, v);
     const c = compareKeys(now, then);
     return c.some(([, x, y]) => y > x) && c.every(([, x, y]) => y >= x);
   }
@@ -904,10 +947,18 @@
   function gearPanel() {
     let h = memberBar() + (inFight() ? '<p class="lock">⚔ In a fight: gear is locked until it ends.</p>' : '') + '<h3>Equipped</h3><div class="doll">' + DOLL_SVG + R.SLOTS.map((sl) => cellHtml(V().equip[sl], 'data-eq="' + sl + '"', sl)).join('') + '</div>';
     if (V().stats.offIdle) h += '<p class="lock">The off-hand weapon gives no attack: both weapons must be light.</p>';
-    const sorted = V().bag.map((it, i) => [it, i]).filter(([it]) => !R.canUse(V().cls, it)).sort((a, b) => b[0].rarity - a[0].rarity);
-    h += '<h3>Gear you can wear (' + sorted.length + ')</h3>';
-    h += '<div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">Nothing your class can use. Monsters drop gear now and then.</p>') + '</div>';
-    h += '<p class="muted">▲ = better on every number shown, worse on none. Everything you carry, and gear your class can\'t use, is in the Bag tab.</p>';
+    // with a companion: both bags, and gear either of you can wear (the user's pick 2026-12-22)
+    const o = partner(), wearable = (it) => !R.canUse(V().cls, it) || (o && !R.canUse(o.cls, it));
+    const list = (v) => v.bag.map((it, i) => [it, i]).filter(([it]) => wearable(it)).sort((a, b) => b[0].rarity - a[0].rarity);
+    const mine = list(V()), theirs = o ? list(o) : [];
+    const whose = (v) => v.isHero ? 'your' : esc(v.name) + '\'s';
+    h += '<h3>' + (o ? 'In ' + whose(V()) + ' bag' : 'Gear you can wear') + ' (' + mine.length + ')</h3>';
+    h += '<div class="bag">' + (mine.length ? mine.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">' + (o ? 'Nothing either of you can wear.' : 'Nothing your class can use. Monsters drop gear now and then.') + '</p>') + '</div>';
+    if (o) {
+      h += '<h3>In ' + whose(o) + ' bag (' + theirs.length + ')</h3>';
+      h += '<div class="bag">' + (theirs.length ? theirs.map(([it, i]) => cellHtml(it, 'data-obag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">Nothing either of you can wear.</p>') + '</div>';
+    }
+    h += '<p class="muted">▲ = better ' + (o ? 'for ' + (V().isHero ? 'you' : esc(V().name)) + ' ' : '') + 'on every number shown, worse on none.' + (o ? ' ✕ = ' + (V().isHero ? 'you' : esc(V().name)) + ' can\'t use it (the other can).' : '') + ' Everything you carry, and gear your class can\'t use, is in the Bag tab.</p>';
     return h;
   }
   // the Bag of Holding: all gear, food, potions and quest items (js/bag.js does space and food)
@@ -959,18 +1010,16 @@
     return '<div class="subtabs members"><button data-view="hero"' + (viewId === 'hero' ? ' class="on"' : '') + '>🛡 ' + esc(S.name) + '</button>' +
       ms.map((c) => { const id = c.src === 'friend' ? c.id : 'comp'; return '<button data-view="' + esc(id) + '"' + (viewId === id ? ' class="on"' : '') + '>' + (c.src === 'friend' ? '🤝 ' : '⚔ ') + esc(c.name) + '</button>'; }).join('') + '</div>';
   }
-  function itemModal(it, from, idx) {
+  // owner: whose bag it is in (default the member the tab shows)
+  function itemModal(it, from, idx, owner) {
+    owner = owner || V();
     const eq = V().equip[from === 'bag' ? defaultPos(it) : posOf(it)];
     let h = '<h3 style="color:' + R.RARITIES[it.rarity].color + '">' + esc(it.name) + '</h3><p class="muted">' + R.RARITIES[it.rarity].name + ' ' + R.SLOT_NAMES[it.slot] + ' · sells for ' + it.value + 'g</p><p>' + propsText(it) + '</p>';
     if (from === 'bag') {
       const why = R.canUse(V().cls, it);
       if (why) h += '<p style="color:var(--bad)">' + esc(why) + '.</p>';
       else {
-        const then = withItem(it);
-        h += '<h3>If ' + (V().isHero ? 'you equip' : esc(V().name) + ' equips') + ' it</h3>' + compareKeys(V().stats, then).map(([n, a, b]) => {
-          const d = Math.round((b - a) * 10) / 10;
-          return '<div class="row"><span class="muted">' + n + '</span><span>' + a + ' → <b style="color:' + (d > 0 ? 'var(--good)' : d < 0 ? 'var(--bad)' : 'var(--text)') + '">' + b + '</b></span></div>';
-        }).join('');
+        h += swapHtml(it);
         if (it.slot === 'weapon') {
           if (!R.weaponProficient(V().cls, it.base) && V().cls !== 'wizard') h += '<p style="color:var(--bad)">Not proficient: no proficiency bonus to hit.</p>';
           if (R.WEAPONS[it.base] && R.wHas(R.WEAPONS[it.base], '2') && V().equip.offhand) h += '<p class="muted">Two-handed: your ' + (V().equip.offhand.slot === 'weapon' ? 'off-hand weapon' : 'shield') + ' won\'t count while you use it.</p>';
@@ -978,17 +1027,27 @@
         }
         if (it.slot === 'offhand' && V().equip.weapon && R.WEAPONS[V().equip.weapon.base] && R.wHas(R.WEAPONS[V().equip.weapon.base], '2')) h += '<p class="muted">Your weapon is two-handed: the shield won\'t count until you switch.</p>';
       }
-      if (eq) h += '<p class="muted">Now wearing: ' + rarSpan(eq) + '<br>' + propsText(eq) + '</p>';
+      if (why && eq) h += '<p class="muted">Now wearing: ' + rarSpan(eq) + '<br>' + propsText(eq) + '</p>';
+      const o = partner();
+      if (o) h += '<h3>' + (o.isHero ? 'You' : esc(o.name)) + '</h3>' + swapLine(it, o).replace('<span>' + esc(o.name) + '</span>', '<span class="muted">If ' + (o.isHero ? 'you wear' : 'they wear') + ' it</span>');
+      if (it.claimed && !owner.isHero && (V().isHero || o)) h += '<p style="color:var(--bad)">' + esc(owner.name) + ' claimed this (first pick): putting it on you counts as a strike.</p>';
+      if (!same(owner, V())) h += '<p class="muted">In ' + (owner.isHero ? 'your' : esc(owner.name) + '\'s') + ' bag.</p>';
       const ps = R.posFor(it), btns = [
-        { text: 'Sell +' + it.value + 'g', fn: () => { if (!V().isHero && it.claimed) Pt.strike('you sold gear they claimed'); V().bag.splice(idx, 1); S.gold += it.value; dirty = true; } },
-        ...giveBtn(it, idx),
+        { text: 'Sell +' + it.value + 'g', fn: () => { if (!owner.isHero && it.claimed) Pt.strike('you sold gear they claimed'); owner.bag.splice(idx, 1); S.gold += it.value; dirty = true; } },
+        ...(same(owner, V()) ? giveBtn(it, idx) : []),
         { text: 'Close' },
       ];
-      if (ps.length === 1) btns.push({ text: inFight() ? 'Locked (fight)' : 'Equip', primary: true, disabled: !!why || inFight(), fn: () => equip(idx) });
+      const who = (v) => o ? (v.isHero ? 'you' : v.name) : '';
+      if (ps.length === 1) btns.push({ text: inFight() ? 'Locked (fight)' : 'Equip' + (o ? ' on ' + who(V()) : ''), primary: true, disabled: !!why || inFight(), fn: () => equipOn(V(), owner, idx) });
       else for (const pos of ps) {
         const offWhy = pos === 'offhand' ? R.offhandWhy(V().equip.weapon, it) : '';
         const label = it.slot === 'weapon' ? R.POS_NAMES[pos] : R.POS_NAMES[pos] + ' ' + pos.slice(-1) + (V().equip[pos] ? '' : ' (empty)');
-        btns.push({ text: inFight() ? 'Locked (fight)' : 'Equip: ' + label, primary: pos === defaultPos(it), disabled: !!why || !!offWhy || inFight(), fn: () => equip(idx, pos) });
+        btns.push({ text: inFight() ? 'Locked (fight)' : (o ? who(V()) + ': ' : 'Equip: ') + label, primary: pos === defaultPos(it), disabled: !!why || !!offWhy || inFight(), fn: () => equipOn(V(), owner, idx, pos) });
+      }
+      // the other one: one button, to the place it would go first
+      if (o && !R.canUse(o.cls, it)) {
+        const opos = defaultPos(it, o), ofull = !same(o, owner) && o.equip[opos] && o.full();
+        btns.push({ text: inFight() ? 'Locked (fight)' : ofull ? who(o) + ': bag full' : 'Equip on ' + who(o), disabled: inFight() || ofull, fn: () => equipOn(o, owner, idx, opos) });
       }
       if (ps.indexOf('offhand') >= 0) { const ow = R.offhandWhy(V().equip.weapon, it); if (ow) h += '<p class="muted">Off-hand: ' + esc(ow) + '.</p>'; }
       modal(h, btns);
@@ -1001,17 +1060,21 @@
       modal(h, [{ text: 'Unequip', disabled: V().full() || inFight() || !!it.lent, fn: () => { V().bag.push(it); delete V().equip[posOf(it)]; V().recalc(); dirty = true; } }, { text: 'Close', primary: true }]);
     }
   }
-  function equip(idx, pos) {
-    const it = V().bag[idx]; if (!it || R.canUse(V().cls, it) || inFight()) return;
-    pos = pos || defaultPos(it);
-    if (pos === 'offhand' && it.slot === 'weapon' && R.offhandWhy(V().equip.weapon, it)) return;
-    const old = V().equip[pos];
+  // put owner's bag item idx on wearer v; what it replaces goes to the wearer's bag (the user's pick 2026-12-22)
+  function equipOn(v, owner, idx, pos) {
+    const it = owner.bag[idx]; if (!it || R.canUse(v.cls, it) || inFight()) return;
+    pos = pos || defaultPos(it, v);
+    if (pos === 'offhand' && it.slot === 'weapon' && R.offhandWhy(v.equip.weapon, it)) return;
+    const old = v.equip[pos];
     if (old && old.lent) { toast('That slot holds gear borrowed with their hero'); return; }
-    V().bag.splice(idx, 1);
-    if (old) V().bag.push(old);
-    V().equip[pos] = it; sfx('equip');
-    const v = V(), hpWas = v.stats.maxHp; v.recalc();
-    const hpNow = V().stats.maxHp; if (hpNow > hpWas) v.res.hp += hpNow - hpWas;
+    if (old && !same(owner, v) && v.full()) { toast((v.isHero ? 'Your' : v.name + '\'s') + ' bag is full'); return; }
+    owner.bag.splice(idx, 1);
+    if (!same(owner, v)) { if (v.isHero && it.claimed) Pt.strike('you took gear they claimed'); delete it.claimed; }
+    if (old) v.bag.push(old);
+    const hpWas = v.stats.maxHp;
+    v.equip[pos] = it; sfx('equip');
+    v.recalc(); if (!same(owner, v)) owner.recalc();
+    const hpNow = v.stats.maxHp; if (hpNow > hpWas) v.res.hp += hpNow - hpWas;
     dirty = true; save();
   }
 
@@ -1030,6 +1093,21 @@
     dirty = true;
   }
   const restockCost = () => 25 * shopStage();
+  function buyItem(i) {
+    const it = S.shop.items[i];
+    if (!it || S.gold < it.price || Bg.full()) return;
+    sfx('buy'); S.gold -= it.price; S.shop.items.splice(i, 1); delete it.price; S.bag.push(it); toast('Bought ' + rarSpan(it)); dirty = true;
+  }
+  // a shop item's card: the full comparison for you, a line for each companion you could hand it to
+  function shopItemModal(i) {
+    const it = S.shop.items[i]; if (!it) return;
+    let h = '<h3 style="color:' + R.RARITIES[it.rarity].color + '">' + esc(it.name) + '</h3><p class="muted">' + R.RARITIES[it.rarity].name + ' ' + R.SLOT_NAMES[it.slot] + ' · ' + fmt(it.price) + 'g (sells back for ' + it.value + 'g)</p><p>' + propsText(it) + '</p>';
+    const why = R.canUse(S.cls, it);
+    h += why ? '<p style="color:var(--bad)">' + esc(why) + '.</p>' : swapHtml(it, HERO_VIEW);
+    const others = Pt.members().filter((c) => c.src !== 'friend');   // a borrowed hero wears only what came with it
+    if (others.length) h += '<h3>Your party</h3>' + others.map((c) => swapLine(it, memberView(c))).join('');
+    modal(h, [{ text: 'Close' }, { text: Bg.full() ? 'Bag full' : fmt(it.price) + 'g: Buy', primary: true, disabled: S.gold < it.price || Bg.full(), fn: () => buyItem(i) }]);
+  }
   function shopPanel() {
     let h = Bg.shopHtml() + '<h3>Potions</h3>';
     for (const p of R.POTIONS) {
@@ -1040,10 +1118,11 @@
     }
     h += '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px"><h3>Gear</h3><button class="btn small" data-restock' + (S.gold < restockCost() ? ' disabled' : '') + '>Restock ' + fmt(restockCost()) + 'g</button></div>';
     S.shop.items.forEach((it, i) => {
-      h += '<div class="row"><span style="display:flex;gap:8px;align-items:center"><span style="width:36px;flex:none">' + cellHtml(it) + '</span><span>' + rarSpan(it) + '<br><span class="muted">' + propsText(it) + '</span></span></span>' +
+      h += '<div class="row"><span style="display:flex;gap:8px;align-items:center;cursor:pointer" data-shopitem="' + i + '"><span style="width:36px;flex:none">' + cellHtml(it, '', null, HERO_VIEW) + '</span><span>' + rarSpan(it) + '<br><span class="muted">' + propsText(it) + '</span></span></span>' +
         '<button class="btn small" data-buy="' + i + '"' + (S.gold < it.price || Bg.full() ? ' disabled' : '') + '>' + fmt(it.price) + 'g</button></div>';
     });
     if (!S.shop.items.length) h += '<p class="muted">Sold out. Restocks when you reach a town.</p>';
+    else h += '<p class="muted">Tap an item to see how it compares with what you wear.</p>';
     return h;
   }
 
@@ -1080,6 +1159,7 @@
     };
     p.querySelectorAll('[data-eq]').forEach((c) => c.onclick = () => { const it = V().equip[c.dataset.eq]; if (it) itemModal(it, 'eq'); });
     p.querySelectorAll('[data-bag]').forEach((c) => c.onclick = () => { const i = +c.dataset.bag; itemModal(V().bag[i], 'bag', i); });
+    p.querySelectorAll('[data-obag]').forEach((c) => c.onclick = () => { const o = partner(), i = +c.dataset.obag; if (o) itemModal(o.bag[i], 'bag', i, o); });
     p.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => { viewId = b.dataset.view; renderPanel(); });
     p.querySelectorAll('[data-givepot],[data-takepot]').forEach((b) => b.onclick = () => {
       const c = b.dataset.givepot ? Pt.comp() : viewed(); if (!c) return;
@@ -1098,11 +1178,8 @@
       if (S.gold < pt.price * n) return;
       sfx('buy'); S.gold -= pt.price * n; S.res.potions[pt.key] = (S.res.potions[pt.key] || 0) + n; dirty = true;
     });
-    p.querySelectorAll('[data-buy]').forEach((b) => b.onclick = () => {
-      const i = +b.dataset.buy, it = S.shop.items[i];
-      if (!it || S.gold < it.price || Bg.full()) return;
-      sfx('buy'); S.gold -= it.price; S.shop.items.splice(i, 1); delete it.price; S.bag.push(it); toast('Bought ' + rarSpan(it)); dirty = true;
-    });
+    p.querySelectorAll('[data-buy]').forEach((b) => b.onclick = () => buyItem(+b.dataset.buy));
+    p.querySelectorAll('[data-shopitem]').forEach((b) => b.onclick = () => shopItemModal(+b.dataset.shopitem));
     const rk = p.querySelector('[data-restock]'); if (rk) rk.onclick = () => { if (S.gold >= restockCost()) { S.gold -= restockCost(); restockShop(); } };
     p.querySelectorAll('[data-set]').forEach((c) => c.onchange = () => { S.settings[c.dataset.set] = c.checked; applySound(); save(); });
     const as = p.querySelector('[data-autosell]'); if (as) as.onchange = () => { S.settings.autoSell = +as.value; save(); };
@@ -1402,12 +1479,20 @@
   const HERO_VIEW = { isHero: true, get name() { return S.name; }, get equip() { return S.equip; }, get bag() { return S.bag; }, get cls() { return S.cls; }, get race() { return S.race; }, get sub() { return S.sub; }, get scores() { return S.scores; }, get stats() { return stats; }, get res() { return S.res; }, full: () => Bg.full(), recalc: () => recalc() };
   function V() {
     const c = viewed();
-    if (!c) return HERO_VIEW;
-    return { isHero: false, name: c.name, equip: c.equip, bag: c.bag, cls: c.cls, race: c.race, sub: c.sub, scores: c.scores, stats: Pt.statsOf(c), res: c.res,
+    return c ? memberView(c) : HERO_VIEW;
+  }
+  function memberView(c) {
+    return { isHero: false, c, name: c.name, equip: c.equip, bag: c.bag, cls: c.cls, race: c.race, sub: c.sub, scores: c.scores, get stats() { return Pt.statsOf(c); }, res: c.res,
       full: () => Pt.bagUsed(c) >= Pt.BAG_SLOTS, recalc: () => { FX.setAllies(Pt.sceneList()); const mx = Pt.statsOf(c).maxHp; if (c.res.hp > mx) c.res.hp = mx; } };
   }
   // the party member the Hero tab shows, other than you: the NPC companion or a friend's hero
   function viewed() { return viewId === 'hero' ? null : viewId === 'comp' ? Pt.comp() : Pt.memberById(viewId); }
+  // the other one for gear swaps: you and your hired companion (a borrowed friend's hero wears only what came with it)
+  const same = (a, b) => a.isHero ? !!b.isHero : !b.isHero && a.c === b.c;
+  function partner() {
+    if (V().isHero) { const c = Pt.comp(); return c ? memberView(c) : null; }
+    return viewed() && viewed().src !== 'friend' ? HERO_VIEW : null;
+  }
   // the companion's sheet
   function compHeroPanel() {
     const c = viewed(), st = Pt.statsOf(c), mx = C.maxHp(st, c.res);
