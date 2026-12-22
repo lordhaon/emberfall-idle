@@ -513,7 +513,8 @@
   };
   // a weapon in the off-hand: 5e two-weapon fighting wants both weapons Light
   R.offhandWhy = (main, it) => {
-    if (!R.wHas(R.WEAPONS[it.base], 'l')) return 'Only a light weapon fits the off-hand';
+    if (it.slot !== 'weapon') return '';                       // a shield: always fits
+    if (!R.WEAPONS[it.base] || !R.wHas(R.WEAPONS[it.base], 'l')) return 'Only a light weapon fits the off-hand';
     if (main && R.WEAPONS[main.base] && !R.wHas(R.WEAPONS[main.base], 'l')) return 'Your main weapon must be light too (dagger, shortsword, handaxe, scimitar, light hammer) to fight with two';
     return '';
   };

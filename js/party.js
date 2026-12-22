@@ -40,6 +40,7 @@
       const s = S();
       if (!s.party) s.party = { comp: null, escorts: [], day: today(), thrillDay: '', asked: {}, met: {} };
       if (!s.party.friends) s.party.friends = [];
+      if (!s.party.presets) s.party.presets = {};       // by friend tag: what you lent their hero last time
       // 0.1.15 kept a borrowed friend in the companion slot: move it to the friends' slots
       if (s.party.comp && s.party.comp.src === 'friend') { s.party.comp.terms.pct = 5; s.party.friends.push(s.party.comp); s.party.comp = null; }
       if (!s.guild) s.guild = { joined: false, pts: 0, board: null, parts: {} };
@@ -126,8 +127,11 @@
       const h = c.next; c.next = null;
       if (!h || !R.CLASSES[h.cls] || !R.RACES[h.race]) return false;   // (a new hero under the same tag counts too)
       const before = statsOf(c);
-      const equip = {};
-      for (const pos in h.equip) if (pos !== 'ranged') equip[pos] = Object.assign({}, h.equip[pos], { lent: true });   // borrowed heroes fight in melee (the user's pick 2026-12-22)
+      const equip = {}, aside = {};
+      for (const pos in h.equip) if (pos !== 'ranged') equip[pos] = Object.assign({}, h.equip[pos], { lent: true });   // their own ranged weapon stays home (the user's pick 2026-12-22)
+      // your temp gear stays on; the owner's new piece for that slot is set aside under it
+      for (const pos in c.equip) if (c.equip[pos].temp) { if (equip[pos]) aside[pos] = equip[pos]; equip[pos] = c.equip[pos]; }
+      c.aside = aside;
       Object.assign(c, { name: h.name || c.name, cls: h.cls, race: h.race, sub: h.sub, scores: Object.assign({}, h.scores), equip, level: h.level, asi: h.asi });
       const after = statsOf(c);
       if (c.res.hp > C.maxHp(after, c.res)) c.res.hp = C.maxHp(after, c.res);
@@ -162,13 +166,14 @@
       const equip = {};
       for (const pos in hero.equip) if (pos !== 'ranged') equip[pos] = Object.assign({}, hero.equip[pos], { lent: true });
       const c = { id: 'f:' + borrow.id, bid: borrow.id, name: hero.name, cls: hero.cls, race: hero.race, sub: hero.sub, scores: Object.assign({}, hero.scores), equip, bag: [],
-        res: { hp: 1, potions: { healing: 2 }, fightsSinceRest: 0 }, src: 'friend', from: null, rel: 50,
+        res: { hp: 1, potions: { healing: 2 }, ammo: {}, fightsSinceRest: 0 }, aside: {}, given: {}, src: 'friend', from: null, rel: 50,
         terms: { kind: 'friend', pct: pct || 5, tag: borrow.tag }, strikes: 0, refuse: false, owed: 0, purse: 0, joined: today(), kept: today(),
         level: hero.level, asi: hero.asi };
       if (!R.CLASSES[c.cls] || !R.RACES[c.race]) return false;
       C.longRest(c.res, statsOf(c));
       p.friends.push(c);
-      say(c.name + ' (' + borrow.tag + ') joins your party.', 'g'); sfx('quest');
+      const pre = p.presets[borrow.tag];
+      say(c.name + ' (' + borrow.tag + ') joins your party.' + (pre ? ' What you lent them last time can be put back on from their Gear tab.' : ''), 'g'); sfx('quest');
       api.partyChanged(); api.save();
       return true;
     }
@@ -185,9 +190,37 @@
     function sendHome(c, why, quiet, byServer) {
       const p = ensure(), i = p.friends.indexOf(c); if (i < 0) return;
       p.friends.splice(i, 1);
+      returnLoan(c);
       if (api.onFriendGone) api.onFriendGone(c, !!byServer);
       if (!quiet) { say(c.name + ' (' + c.terms.tag + ') heads home' + (why ? ': ' + why : '') + '.', 'n'); api.toast('👋 ' + esc(c.name) + ' went home'); }
       api.partyChanged(); api.save();
+    }
+    // ---------- temp gear, potions and ammo you lend a friend's hero (the user's picks 2026-12-22) ----------
+    // your gear goes on any slot; their own piece is set aside (in nobody's bag) and goes back on when yours comes off
+    const STRIP = (it) => { const o = Object.assign({}, it); delete o.temp; return o; };
+    function takeBack(c, pos) {
+      const it = c.equip[pos]; if (!it || !it.temp) return null;
+      delete c.equip[pos];
+      if (c.aside && c.aside[pos]) { c.equip[pos] = c.aside[pos]; delete c.aside[pos]; }
+      return STRIP(it);
+    }
+    // a potion you hand them is counted, so only those come back (not the two they bring)
+    function lendPotion(c, k, n) { c.given = c.given || {}; c.given[k] = (c.given[k] || 0) + n; }
+    // when they go home: your gear, ammo and the potions you gave come back to your bag (even past full),
+    // and what they had is kept to put back on if they join again
+    function returnLoan(c) {
+      const s = S(), pre = { equip: {}, potions: {}, ammo: {} }, back = [];
+      for (const pos of Object.keys(c.equip)) if (c.equip[pos].temp) {
+        const it = takeBack(c, pos); it.uid = it.uid || Math.random().toString(36).slice(2, 10);
+        pre.equip[pos] = it.uid; s.bag.push(it); back.push(it.name);
+      }
+      for (const k in c.given || {}) { const n = Math.min(c.given[k], (c.res.potions && c.res.potions[k]) || 0); if (n) { s.res.potions[k] = (s.res.potions[k] || 0) + n; c.res.potions[k] -= n; pre.potions[k] = n; back.push(n + ' potion' + (n > 1 ? 's' : '')); } }
+      c.given = {};
+      for (const k in c.res.ammo || {}) { const n = c.res.ammo[k]; if (n > 0) { s.res.ammo = s.res.ammo || {}; s.res.ammo[k] = (s.res.ammo[k] || 0) + n; pre.ammo[k] = n; back.push(n + ' ' + R.AMMO[k].name.toLowerCase()); } }
+      c.res.ammo = {};
+      const tag = c.terms && c.terms.tag;
+      if (tag && (Object.keys(pre.equip).length || Object.keys(pre.potions).length || Object.keys(pre.ammo).length)) ensure().presets[tag] = pre;
+      if (back.length) say(c.name + ' hands back what you lent them: ' + back.join(', ') + '.', 'n');
     }
     function leave(why, keepRel) {
       const p = ensure(), c = p.comp; if (!c) return;
@@ -549,7 +582,7 @@
       el.querySelectorAll('[data-pdrop]').forEach((b) => b.onclick = () => { p.escorts = p.escorts.filter((e) => e.id !== b.dataset.pdrop); say('You leave the traveller to find their own way.', 'm'); api.partyChanged(); api.save(); });
     }
 
-    return { friendLevel, gearPoints, capItem, applyUpdate, shareXp, shareTown, ensure, comp, friends, members, memberById, fkey, MAX_FRIENDS, statsOf, lookOf, label, termsText, offer, join, joinFriend, sendHome, leave, strike, daily, takeCut, firstPick, onWin, rescued,
+    return { takeBack, lendPotion, friendLevel, gearPoints, capItem, applyUpdate, shareXp, shareTown, ensure, comp, friends, members, memberById, fkey, MAX_FRIENDS, statsOf, lookOf, label, termsText, offer, join, joinFriend, sendHome, leave, strike, daily, takeCut, firstPick, onWin, rescued,
       allies, rest, afterFight, sceneList, onTown, tavernAsk, roadStep, escortOffer, hallHtml, bindHall, onQuestClaimed, xpMult, partsStacks,
       panelHtml, bindPanel, bagUsed, BAG_SLOTS, guildRank, GUILD };
   };

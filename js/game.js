@@ -976,6 +976,7 @@
   const DOLL_SVG = '<svg class="sil" viewBox="0 0 60 120" aria-hidden="true"><circle cx="30" cy="13" r="9"/><path d="M18 26h24l8 30-6 2-6-22v28l4 46h-9l-3-38-3 38h-9l4-46v-28l-6 22-6-2z"/></svg>';
   function gearPanel() {
     let h = memberBar() + (inFight() ? '<p class="lock">⚔ In a fight: gear is locked until it ends.</p>' : '') + '<h3>Equipped</h3><div class="doll">' + DOLL_SVG + R.SLOTS.map((sl) => cellHtml(V().equip[sl], 'data-eq="' + sl + '"', sl)).join('') + '</div>';
+    if (isFriend(V())) h += reapplyHtml(V().c);
     if (V().stats.offIdle) h += '<p class="lock">The off-hand weapon gives no attack: both weapons must be light.</p>';
     // with a companion: both bags, and gear either of you can wear (the user's pick 2026-12-22)
     const o = partner(), wearable = (it) => !R.canUse(V().cls, it) || (o && !R.canUse(o.cls, it));
@@ -990,6 +991,27 @@
     }
     h += '<p class="muted">▲ = better ' + (o ? 'for ' + (V().isHero ? 'you' : esc(V().name)) + ' ' : '') + 'on every number shown, worse on none.' + (o ? ' ✕ = ' + (V().isHero ? 'you' : esc(V().name)) + ' can\'t use it (the other can).' : '') + ' Everything you carry, and gear your class can\'t use, is in the Bag tab.</p>';
     return h;
+  }
+  // what you lent this friend's hero last time, if any of it is still yours to lend again
+  function presetOf(c) { return (S.party.presets && S.party.presets[c.terms.tag]) || null; }
+  function reapplyHtml(c) {
+    const pre = presetOf(c); if (!pre) return '';
+    const items = Object.values(pre.equip), have = items.filter((u) => S.bag.some((it) => it.uid === u)).length;
+    const extra = Object.keys(pre.potions).length + Object.keys(pre.ammo).length;
+    if (!have && !extra) return '';
+    return '<div class="row"><span class="muted">Last time you lent ' + esc(c.name) + ' ' + [items.length ? have + ' of ' + items.length + ' item' + (items.length > 1 ? 's' : '') + ' (still in your bag)' : '', extra ? 'potions/ammo' : ''].filter(Boolean).join(' and ') + '.</span><button class="btn small" data-reapply' + (inFight() ? ' disabled' : '') + '>Lend again</button></div>';
+  }
+  function reapply(c) {
+    const pre = presetOf(c); if (!pre || inFight()) return;
+    const v = memberView(c);
+    for (const pos in pre.equip) {
+      const idx = S.bag.findIndex((it) => it.uid === pre.equip[pos]); if (idx < 0) continue;
+      const it = S.bag[idx]; if (R.canUse(c.cls, it) || R.posFor(it).indexOf(pos) < 0) continue;
+      equipOn(v, HERO_VIEW, idx, pos);
+    }
+    for (const k in pre.potions) { const n = Math.min(pre.potions[k], S.res.potions[k] || 0); if (n) { S.res.potions[k] -= n; c.res.potions[k] = (c.res.potions[k] || 0) + n; Pt.lendPotion(c, k, n); } }
+    for (const k in pre.ammo) { const n = Math.min(pre.ammo[k], (S.res.ammo && S.res.ammo[k]) || 0); if (n) { S.res.ammo[k] -= n; c.res.ammo = c.res.ammo || {}; c.res.ammo[k] = (c.res.ammo[k] || 0) + n; } }
+    sfx('equip'); dirty = true; save();
   }
   // the Bag of Holding: all gear, food, potions and quest items (js/bag.js does space and food)
   function bagPanel() {
@@ -1018,10 +1040,15 @@
     const c = viewed(), v = V();
     let h = '<div class="qhead"><b>🎒 ' + esc(c.name) + '\'s bag</b><span class="muted">' + Pt.bagUsed(c) + ' / ' + Pt.BAG_SLOTS + ' slots</span></div>';
     const sorted = c.bag.map((it, i) => [it, i]).sort((a, b) => b[0].rarity - a[0].rarity);
-    h += '<h3>Gear (' + c.bag.length + ')</h3><div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">No gear. Tap gear in your own bag to give it to them.</p>') + '</div>';
-    h += '<h4>Potions</h4>' + (R.POTIONS.filter((p) => c.res.potions[p.key]).map((p) => '<div class="row"><span>' + p.name + ' ×' + c.res.potions[p.key] + '<br><span class="muted">they drink one when hurt in a fight</span></span><button class="btn small" data-takepot="' + p.key + '">Take 1</button></div>').join('') || '<p class="muted">None. Give them some from your bag.</p>');
+    h += '<h3>Gear (' + c.bag.length + ')</h3><div class="bag">' + (sorted.length ? sorted.map(([it, i]) => cellHtml(it, 'data-bag="' + i + '"')).join('') : '<p class="muted" style="grid-column:1/-1">' + (c.src === 'friend' ? 'No gear. Lend them gear from their Gear tab: it goes on, and comes back when they go home.' : 'No gear. Tap gear in your own bag to give it to them.') + '</p>') + '</div>';
+    h += '<h4>Potions</h4>' + (R.POTIONS.filter((p) => c.res.potions[p.key]).map((p) => '<div class="row"><span>' + p.name + ' ×' + c.res.potions[p.key] + '<br><span class="muted">they drink one when hurt in a fight</span></span>' + (c.src !== 'friend' || (c.given && c.given[p.key] > 0) ? '<button class="btn small" data-takepot="' + p.key + '">Take 1</button>' : '<span class="muted">theirs</span>') + '</div>').join('') || '<p class="muted">None. Give them some from your bag.</p>');
     const am = Object.keys(R.AMMO).filter((k) => c.res.ammo && c.res.ammo[k] > 0);
     h += '<h4>Ammunition</h4>' + (am.map((k) => '<div class="row"><span>🏹 ' + R.AMMO[k].name + ' ×' + c.res.ammo[k] + '</span><button class="btn small" data-takeammo="' + k + '">Take ' + Math.min(R.AMMO_BUNDLE, c.res.ammo[k]) + '</button></div>').join('') || '<p class="muted">None. Give them some from your bag.</p>');
+    // hand them potions and ammo from your own bag
+    const myPots = R.POTIONS.filter((p) => S.res.potions[p.key] > 0), myAmmo = Object.keys(R.AMMO).filter((k) => S.res.ammo && S.res.ammo[k] > 0);
+    if (myPots.length || myAmmo.length) h += '<h4>From your bag</h4>' + myPots.map((p) => '<div class="row"><span>' + p.name + ' ×' + S.res.potions[p.key] + '</span><button class="btn small" data-vgivepot="' + p.key + '">Give 1</button></div>').join('') +
+      myAmmo.map((k) => '<div class="row"><span>🏹 ' + R.AMMO[k].name + ' ×' + S.res.ammo[k] + '</span><button class="btn small" data-vgiveammo="' + k + '">Give ' + Math.min(R.AMMO_BUNDLE, S.res.ammo[k]) + '</button></div>').join('');
+    if (c.src === 'friend') h += '<p class="muted">What you give them comes back to your bag when they go home (the potions they brought stay theirs).</p>';
     void v;
     return h;
   }
@@ -1066,6 +1093,7 @@
       if (o) h += '<h3>' + (o.isHero ? 'You' : esc(o.name)) + '</h3>' + swapLine(it, o).replace('<span>' + esc(o.name) + '</span>', '<span class="muted">If ' + (o.isHero ? 'you wear' : 'they wear') + ' it</span>');
       if (it.claimed && !owner.isHero && (V().isHero || o)) h += '<p style="color:var(--bad)">' + esc(owner.name) + ' claimed this (first pick): putting it on you counts as a strike.</p>';
       if (!same(owner, V())) h += '<p class="muted">In ' + (owner.isHero ? 'your' : esc(owner.name) + '\'s') + ' bag.</p>';
+      if (isFriend(V()) && !why) { const cur = V().equip[defaultPos(it)]; h += '<p class="muted">Lent to ' + esc(V().name) + ': it stays yours and comes back to your bag when they go home. It is held back like their own gear at this level.' + (cur && cur.lent ? ' Their ' + esc(cur.name) + ' is set aside until you take yours back.' : '') + '</p>'; }
       const ps = R.posFor(it), btns = [
         { text: 'Sell +' + it.value + 'g', fn: () => { if (!owner.isHero && it.claimed) Pt.strike('you sold gear they claimed'); owner.bag.splice(idx, 1); S.gold += it.value; dirty = true; } },
         ...(same(owner, V()) ? giveBtn(it, idx) : []),
@@ -1086,11 +1114,14 @@
       if (ps.indexOf('offhand') >= 0) { const ow = R.offhandWhy(V().equip.weapon, it); if (ow) h += '<p class="muted">Off-hand: ' + esc(ow) + '.</p>'; }
       modal(h, btns);
     } else {
-      if (it.lent) {
-        h += '<p class="muted">Borrowed with their hero: it stays theirs.</p>';
+      const fc = viewed(), lentPos = it.temp ? posOf(it) : null;
+      if (it.temp) h += '<p class="muted">Your gear, lent to ' + esc(fc.name) + '.' + (fc.aside && fc.aside[lentPos] ? ' Their ' + esc(fc.aside[lentPos].name) + ' goes back on when you take it.' : '') + ' It comes back to your bag when they go home.</p>';
+      if (it.lent || it.temp) {
+        if (it.lent) h += '<p class="muted">Borrowed with their hero: it stays theirs.</p>';
         const c = viewed(), L = c && c.src === 'friend' ? Pt.friendLevel(c) : 0, held = L ? Pt.capItem(it, L) : it;
         if (held.heldFrom) h += '<p class="muted">Held back in your party: at level ' + L + ' one item brings at most ' + held.heldTo + ' enchantment point' + (held.heldTo > 1 ? 's' : '') + ' (gold and XP find aside). Here it gives:</p><p>' + propsText(held) + '</p>';
       }
+      if (it.temp) { modal(h, [{ text: inFight() ? 'Locked (fight)' : Bg.full() ? 'Your bag is full' : 'Take back', disabled: inFight() || Bg.full(), fn: () => { S.bag.push(Pt.takeBack(fc, lentPos)); V().recalc(); dirty = true; save(); } }, { text: 'Close', primary: true }]); return; }
       modal(h, [{ text: 'Unequip', disabled: V().full() || inFight() || !!it.lent, fn: () => { V().bag.push(it); delete V().equip[posOf(it)]; V().recalc(); dirty = true; } }, { text: 'Close', primary: true }]);
     }
   }
@@ -1100,6 +1131,18 @@
     pos = pos || defaultPos(it, v);
     if (pos === 'offhand' && it.slot === 'weapon' && R.offhandWhy(v.equip.weapon, it)) return;
     const old = v.equip[pos];
+    if (isFriend(v)) {
+      // temp gear on a friend's hero (the user's pick 2026-12-22): their own piece is set aside, your earlier piece comes back to you
+      if (!owner.isHero) return;
+      owner.bag.splice(idx, 1);
+      if (old && old.temp) S.bag.push(Pt.takeBack(v.c, pos));
+      else if (old) { v.c.aside = v.c.aside || {}; v.c.aside[pos] = old; delete v.equip[pos]; }
+      it.temp = true; it.uid = it.uid || Math.random().toString(36).slice(2, 10);
+      const hpWas = v.stats.maxHp;
+      v.equip[pos] = it; sfx('equip'); v.recalc();
+      const hpNow = v.stats.maxHp; if (hpNow > hpWas) v.res.hp += hpNow - hpWas;
+      dirty = true; save(); return;
+    }
     if (old && old.lent) { toast('That slot holds gear borrowed with their hero'); return; }
     if (old && !same(owner, v) && v.full()) { toast((v.isHero ? 'Your' : v.name + '\'s') + ' bag is full'); return; }
     owner.bag.splice(idx, 1);
@@ -1142,8 +1185,12 @@
     if (others.length) h += '<h3>Your party</h3>' + others.map((c) => swapLine(it, memberView(c))).join('');
     modal(h, [{ text: 'Close' }, { text: Bg.full() ? 'Bag full' : fmt(it.price) + 'g: Buy', primary: true, disabled: S.gold < it.price || Bg.full(), fn: () => buyItem(i) }]);
   }
+  // the Shop tab's two pages: the shop and the Token Shop (moved from the town board, the user's pick 2026-12-22)
+  let shopPage = 'shop';
   function shopPanel() {
-    let h = Bg.shopHtml() + '<h3>Potions</h3>';
+    const tabs = '<div class="subtabs">' + [['shop', 'Shop'], ['tokens', 'Tokens 🎟 ' + S.tokens]].map(([k, n]) => '<button data-spage="' + k + '"' + (k === shopPage ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div>';
+    if (shopPage === 'tokens') return tabs + Wd.tokenShopHtml();
+    let h = tabs + Bg.shopHtml() + '<h3>Potions</h3>';
     for (const p of R.POTIONS) {
       const n = S.res.potions[p.key] || 0;
       h += '<div class="row"><span><img class="coin" src="' + SP.url('i_potion', 2) + '"> ' + p.name + ' <span class="muted">' + R.diceText(p.dice, p.bonus) + ' HP · have ' + n + '</span></span>' +
@@ -1204,16 +1251,18 @@
     p.querySelectorAll('[data-bag]').forEach((c) => c.onclick = () => { const i = +c.dataset.bag; itemModal(V().bag[i], 'bag', i); });
     p.querySelectorAll('[data-obag]').forEach((c) => c.onclick = () => { const o = partner(), i = +c.dataset.obag; if (o) itemModal(o.bag[i], 'bag', i, o); });
     p.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => { viewId = b.dataset.view; renderPanel(); });
-    p.querySelectorAll('[data-givepot],[data-takepot]').forEach((b) => b.onclick = () => {
+    const rp = p.querySelector('[data-reapply]'); if (rp) rp.onclick = () => { const c = viewed(); if (c) reapply(c); };
+    p.querySelectorAll('[data-givepot],[data-takepot],[data-vgivepot]').forEach((b) => b.onclick = () => {
       const c = b.dataset.givepot ? Pt.comp() : viewed(); if (!c) return;
-      const k = b.dataset.givepot || b.dataset.takepot, give = !!b.dataset.givepot, from = give ? S.res.potions : c.res.potions, to = give ? c.res.potions : S.res.potions;
+      const k = b.dataset.givepot || b.dataset.takepot || b.dataset.vgivepot, give = !b.dataset.takepot, from = give ? S.res.potions : c.res.potions, to = give ? c.res.potions : S.res.potions;
       if (!(from[k] > 0)) return;
       if (give ? Pt.bagUsed(c) >= Pt.BAG_SLOTS && !(to[k] % 20) : Bg.full() && !(to[k] % 20)) { toast('No room'); return; }
+      if (c.src === 'friend') { if (give) Pt.lendPotion(c, k, 1); else if (!(c.given && c.given[k] > 0)) return; else Pt.lendPotion(c, k, -1); }
       from[k]--; to[k] = (to[k] || 0) + 1; sfx('equip'); dirty = true; save();
     });
     // ammunition moves between you and your companion a bundle at a time
-    p.querySelectorAll('[data-giveammo],[data-takeammo]').forEach((b) => b.onclick = () => {
-      const give = !!b.dataset.giveammo, k = b.dataset.giveammo || b.dataset.takeammo, c = give ? Pt.comp() : viewed(); if (!c || c.src === 'friend') return;
+    p.querySelectorAll('[data-giveammo],[data-takeammo],[data-vgiveammo]').forEach((b) => b.onclick = () => {
+      const give = !b.dataset.takeammo, k = b.dataset.giveammo || b.dataset.takeammo || b.dataset.vgiveammo, c = b.dataset.giveammo ? Pt.comp() : viewed(); if (!c) return;
       const from = give ? S.res : c.res, to = give ? c.res : S.res;
       const n = Math.min(R.AMMO_BUNDLE, (from.ammo && from.ammo[k]) || 0); if (!n) return;
       to.ammo = to.ammo || {};
@@ -1232,6 +1281,8 @@
       sfx('buy'); S.gold -= pt.price * n; S.res.potions[pt.key] = (S.res.potions[pt.key] || 0) + n; dirty = true;
     });
     p.querySelectorAll('[data-buy]').forEach((b) => b.onclick = () => buyItem(+b.dataset.buy));
+    p.querySelectorAll('[data-spage]').forEach((b) => b.onclick = () => { shopPage = b.dataset.spage; renderPanel(); });
+    p.querySelectorAll('[data-tbuy]').forEach((b) => b.onclick = () => { Wd.buyToken(+b.dataset.tbuy); dirty = true; });
     p.querySelectorAll('[data-ammo]').forEach((b) => b.onclick = () => {
       const k = b.dataset.ammo, n = +b.dataset.n, A = R.AMMO[k];
       if (!A || S.gold < A.price * n) return;
@@ -1545,12 +1596,13 @@
   }
   // the party member the Hero tab shows, other than you: the NPC companion or a friend's hero
   function viewed() { return viewId === 'hero' ? null : viewId === 'comp' ? Pt.comp() : Pt.memberById(viewId); }
-  // the other one for gear swaps: you and your hired companion (a borrowed friend's hero wears only what came with it)
+  // the other one for gear swaps: you and your hired companion; a friend's hero pairs with you (your bag lends them temp gear)
   const same = (a, b) => a.isHero ? !!b.isHero : !b.isHero && a.c === b.c;
   function partner() {
     if (V().isHero) { const c = Pt.comp(); return c ? memberView(c) : null; }
-    return viewed() && viewed().src !== 'friend' ? HERO_VIEW : null;
+    return viewed() ? HERO_VIEW : null;
   }
+  const isFriend = (v) => !v.isHero && v.c.src === 'friend';
   // the companion's sheet
   function compHeroPanel() {
     const c = viewed(), st = Pt.statsOf(c), mx = C.maxHp(st, c.res);
@@ -1582,7 +1634,7 @@
     const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
     if (S) {
       if (B.mode === 'idle') tickIdle(dt);
-      dailyT += dt; if (dailyT > 5) { dailyT = 0; if (Wd.daily()) { toast('📜 New quests on the board'); dirty = true; } if (Bg.buffKey() !== buffWas) { buffWas = Bg.buffKey(); recalc(); dirty = true; } if (Pt.daily()) dirty = true; St.tick(); }
+      dailyT += dt; if (dailyT > 5) { dailyT = 0; if (Wd.daily()) { toast('📜 New daily quests'); dirty = true; } if (Bg.buffKey() !== buffWas) { buffWas = Bg.buffKey(); recalc(); dirty = true; } if (Pt.daily()) dirty = true; St.tick(); }
       A.music(musicNow());
       draw(dt);
       hud();

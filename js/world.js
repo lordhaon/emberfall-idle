@@ -2,7 +2,7 @@
 // You pick a road from a town; the hero walks it on their own, one step at a time, and every step rolls for what happens:
 // nothing (a line of narration), a monster, an item, a chest (or a mimic), an NPC, something for a quest, a rare, a boss.
 // Reaching the far town stops the hero there; you pick the next road. "Wander" rolls Survival to find a town you haven't reached.
-// Towns hold the quest board (3 daily quests + 1 bonus) and an inn.
+// Daily quests (3 + 1 bonus) are taken on automatically each day; towns hold an inn, shops and halls.
 // game.js calls window.EFWorld(api) once.
 (function (root) {
   'use strict';
@@ -21,7 +21,7 @@
   // the in-game clock (the user's pick): 25 steps = 1 day, a long rest = 8 hours, a short rest = 1 hour (5e), asking around = 2 hours
   const DAY_MIN = 1440, STEP_MIN = DAY_MIN / 25, ASK_MIN = 120, DAWN = 6 * 60;
   const ASK_DC_DOWN = 3, FALSE_RUMOR_UP = 2, QHINT_STEPS = 40, QHINT_MULT = 3;   // tuning values
-  const SIZE_HAS = { hamlet: 'an inn', village: 'an inn, a shop and a tavern', town: 'an inn, a shop, a tavern, a guild hall and a quest board', base: 'everything' };
+  const SIZE_HAS = { hamlet: 'an inn', village: 'an inn, a shop and a tavern', town: 'an inn, a shop, a tavern and a guild hall', base: 'everything' };
   // what one step rolls (the user approved these odds); 'quest' only counts with a quest that can happen here, else quiet
   const ODDS = [['quiet', 32], ['event', 8], ['monster', 35], ['item', 6], ['chest', 5], ['npc', 5], ['quest', 6], ['party', 2], ['rare', 2.5], ['boss', 0.5]];   // party: companions, rescues, escorts
   const MIMIC_CHANCE = 0.12;                  // a chest that is a mimic (tuning value)
@@ -505,13 +505,19 @@
     }
 
     // ---------- quests ----------
+    // the day's quests are taken on at once (the user's pick 2026-12-22: no board to visit)
     function daily() {
       const q = S().quests, d = today();
-      if (q.day === d) return false;
+      if (q.day === d) { autoAccept(); return false; }
       q.day = d;
       q.log = q.log.filter((x) => x.personal || x.guild || x.story || (x.done && !x.claimed));   // personal (tavern) quests stay until done
       q.board = makeBoard(d);
+      autoAccept();
       return true;
+    }
+    function autoAccept() {
+      const q = S().quests;
+      for (const b of q.board) if (!b.accepted) { b.accepted = true; q.log.push(Object.assign({}, b)); }
     }
     function openZones() { const out = []; for (let z = 0; z < 4; z++) if (allowed(z)) out.push(z); return out; }
     function makeBoard(d) {
@@ -615,7 +621,7 @@
     function offerName(o) { return o.type === 'gear' ? o.item.name : o.type === 'potion' ? o.n + ' × ' + potionName(o.key) : o.name; }
     function buyToken(id) {
       const s = S(), o = tokenShop().offers[id];
-      if (!o || o.sold || s.tokens < o.price || T().at == null) return;
+      if (!o || o.sold || s.tokens < o.price) return;   // anywhere now: it lives in the Shop tab (the user's pick 2026-12-22)
       if (o.type === 'gear' && api.bagFull()) { api.toast('Your bag is full'); return; }
       s.tokens -= o.price; o.sold = true;
       if (o.type === 'gear') api.addItem(o.item, true);
@@ -628,7 +634,7 @@
     }
     function tokenShopHtml() {
       const s = S();
-      let h = '<div class="board"><h4>Token Shop · 🎟 ' + s.tokens + ' · new offers each day</h4>';
+      let h = '<div class="board"><h4>Token Shop · 🎟 ' + s.tokens + ' · new offers each day</h4><p class="muted">Earn tokens from quests.</p>';
       for (const o of tokenShop().offers) {
         const label = o.type === 'gear' ? api.rarSpan(o.item) + ' <span class="muted">' + R.SLOT_NAMES[o.item.slot] + (R.canUse(s.cls, o.item) ? ', not for your class' : '') + '</span>' : esc(offerName(o));
         const sub = o.type === 'skip' ? 'kept until you use it in a rest' : o.type === 'boost' ? 'starts now' : '';
@@ -725,19 +731,20 @@
       h += '<div class="mapbtns">' + btns.join('') + '</div>';
       if (t.at != null) {
         h += townsHtml(rest);
-        if (has(hd, 'board')) {
-          h += '<div class="board"><h4>Quest Board · ' + esc(s.quests.day) + '</h4>' + s.quests.board.map((q) => questCard(q, true)).join('') + '</div>';
-          h += tokenShopHtml();
-        } else h += '<p class="muted">A ' + hd.size + ' has no quest board or token shop. Towns and base towns do.</p>';
       }
-      h += journalHtml();
       return h;
+    }
+    // the Map tab's two pages: the map (where you are, towns) and the journal
+    let mapPage = 'map';
+    function panelMapTabs() {
+      const tabs = '<div class="subtabs">' + [['map', 'Map'], ['journal', 'Journal']].map(([k, n]) => '<button data-mpage="' + k + '"' + (k === mapPage ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div>';
+      return tabs + (mapPage === 'journal' ? journalHtml() : panelMap());
     }
     // ---------- the journal: every line, or one page of it, and the bestiary ----------
     const JPAGES = [['all', 'All'], ['road', 'Road'], ['fight', 'Fights'], ['loot', 'Loot'], ['npc', 'NPCs & rumors'], ['beasts', 'Bestiary']];
     let jpage = 'all';
     function journalHtml() {
-      let h = '<h4>Journal</h4><div class="subtabs">' + JPAGES.map(([k, n]) => '<button data-jpage="' + k + '"' + (k === jpage ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div>';
+      let h = '<div class="subtabs">' + JPAGES.map(([k, n]) => '<button data-jpage="' + k + '"' + (k === jpage ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div>';
       if (jpage === 'beasts') return h + bestiaryHtml();
       if (jpage === 'road') h += placesHtml();
       const lines = T().log.filter((l) => jpage === 'all' || catOf(l) === jpage).slice(-40).reverse();
@@ -764,6 +771,7 @@
       return '<p class="muted">' + names.length + (names.length === 1 ? ' kind' : ' kinds') + ' met</p>' + names.map((n) => '<div class="row"><span>' + esc(n) + ' <span class="muted">CR ' + esc(String(b[n].cr)) + '</span></span><span class="muted">met ' + b[n].seen + ' · <b style="color:var(--text)">killed ' + b[n].killed + '</b></span></div>').join('');
     }
     function bindMap(p) {
+      p.querySelectorAll('[data-mpage]').forEach((b) => b.onclick = () => { mapPage = b.dataset.mpage; api.dirty(); });
       p.querySelectorAll('details[data-sec]').forEach((d) => d.ontoggle = () => { placesOpen[d.dataset.sec] = d.open; });
       p.querySelectorAll('[data-jpage]').forEach((b) => b.onclick = () => { jpage = b.dataset.jpage; api.dirty(); });
       p.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => travelTo(b.dataset.go));
@@ -800,10 +808,8 @@
       if (tab === 'story') {
         h += (api.storyHtml ? api.storyHtml() : '') + list.map((x) => questCard(x, false)).join('');
       } else if (tab === 'daily') {
-        h += list.length ? list.map((x) => questCard(x, false)).join('') : '<p class="muted">No board quests taken.</p>';
-        const open = q.board.filter((x) => !x.accepted);
-        if (open.length) h += '<h4>On today\'s board (take them in a town)</h4>' + open.map((x) => '<div class="quest dim"><b>' + (x.bonus ? '★ ' : '') + esc(x.title) + '</b> <span class="muted">· ' + esc(ZONES[x.z].name) + '</span></div>').join('');
-        h += '<p class="muted">The board refreshes each day; unfinished quests leave with it, finished ones wait for you to claim them.</p>';
+        h += list.length ? list.map((x) => questCard(x, false)).join('') : '<p class="muted">All of today\'s quests are claimed.</p>';
+        h += '<p class="muted">New daily quests come each day; unfinished ones leave with the day, finished ones wait for you to claim them.</p>';
       } else if (tab === 'guild') {
         h += list.length ? list.map((x) => questCard(x, false)).join('') : '<p class="muted">No guild contracts. Members take them at a guild hall.</p>';
         h += '<p class="muted">Finished contracts are handed in at any guild hall.</p>';
@@ -825,7 +831,7 @@
     // finished guild contracts, for the hand-in list at a hall
     const guildDone = () => S().quests.log.filter((q) => q.guild && q.done && !q.claimed);
 
-    return { townCard, addShared, ensure, daily, onKill, rollStep, area, say, panelMap, bindMap, allowed, makeQuest, randomType, zoneStage, ZONE_LEVEL,
+    return { townCard, addShared, ensure, daily, onKill, rollStep, area, say, panelMap: panelMapTabs, bindMap, tokenShopHtml, buyToken, allowed, makeQuest, randomType, zoneStage, ZONE_LEVEL,
       questWindow, bindQuestWindow, readyIn, claim, guildDone, questCard,
       here, townById, has, hear, addTime, toMorning, gameDay, timeText, askAround, buyMap, mapInfo, holdFor, spawnOf, event, groupOf, zoneTop, potionKey, checkDone, QUEST_ITEMS };
   };
