@@ -145,8 +145,9 @@
     }
     function consumablesHtml(potionRow) {
       const s = S(), f = s.food;
-      let h = statusHtml() + '<h4>Food</h4>';
-      h += Object.keys(FOODS).map((k) => {
+      const have = Object.keys(FOODS).filter((k) => f[k] > 0);   // empty food is hidden
+      let h = statusHtml() + (have.length ? '<h4>Food</h4>' : '');
+      h += have.map((k) => {
         const F = FOODS[k], n = f[k] || 0, eatable = k === 'sausage' || k === 'cake' || k === 'boar';
         return '<div class="row"><span>' + F.icon + ' <b>' + F.name + '</b> ×' + n + '<br><span class="muted">' + F.text + '</span></span>' +
           (eatable ? '<button class="btn small" data-eat="' + k + '"' + (n && !api.inFight() ? '' : ' disabled') + '>Eat</button>' : '<span class="muted">auto</span>') + '</div>';
