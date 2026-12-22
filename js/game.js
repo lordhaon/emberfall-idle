@@ -1219,34 +1219,93 @@
     if (others.length) h += '<h3>Your party</h3>' + others.map((c) => swapLine(it, memberView(c))).join('');
     modal(h, [{ text: 'Close' }, { text: Bg.full() ? 'Bag full' : fmt(it.price) + 'g: Buy', primary: true, disabled: S.gold < it.price || Bg.full(), fn: () => buyItem(i) }]);
   }
-  // the Shop tab's two pages: the shop and the Token Shop (moved from the town board, the user's pick 2026-12-22)
-  let shopPage = 'shop';
+  // ---------- the Shop: a merchant counter (layout C, the user's pick 2026-12-22) ----------
+  // Buy / Sell / Tokens, category chips, prices on the tiles, and a drawer at the bottom for the picked tile
+  let shopMode = 'buy', shopCat = 'all', shopSel = '';
+  const AMMO_ICON = { arrow: 'shortbow', bolt: 'lightxbow', bullet: 'sling', dart: 'dart', javelin: 'javelin', spear: 'spear', dagger: 'dagger', handaxe: 'handaxe' };
+  const SELL_CATS = { weapons: (it) => it.slot === 'weapon' || it.slot === 'offhand', armor: (it) => ['armor', 'helm', 'gloves', 'boots', 'pants', 'legs', 'shirt'].indexOf(it.slot) >= 0 };
+  const short = (n) => n >= 10000 ? Math.round(n / 1000) + 'K' : n >= 1000 ? (Math.round(n / 100) / 10) + 'K' : String(n);
+  // one tile: an item picture (or an emoji), what you have, its price
+  function shopTile(key, o) {
+    const on = key === shopSel ? ' sel' : '', dim = o.dim ? ' dim' : '';
+    let h;
+    if (o.item) h = cellHtml(o.item, 'data-ssel="' + key + '"', null, V()).replace('class="cell"', 'class="cell stile' + on + dim + '"');
+    else h = '<div class="cell stile' + on + dim + '" data-ssel="' + key + '"' + (o.color ? ' style="border-color:' + o.color + '"' : '') + '>' + (o.img ? '<img src="' + o.img + '" alt="">' : '<span class="emo">' + o.emo + '</span>') + '</div>';
+    return h.replace(/<\/div>$/, (o.have ? '<span class="have">' + o.have + '</span>' : '') + '<span class="price">' + o.price + '</span></div>');
+  }
+  // every tile the current mode and chip show: [key, tile, drawer]
+  function shopEntries() {
+    const out = [], town = S.travel.at != null;
+    if (shopMode === 'tokens') {
+      for (const o of Wd.tokenShop().offers) {
+        const t = { price: o.sold ? 'sold' : '🎟' + o.price, dim: o.sold };
+        if (o.type === 'gear') t.item = o.item;
+        else if (o.type === 'potion') { t.img = SP.url('i_potion', 2); t.have = o.n; }
+        else t.emo = o.type === 'skip' ? '⏩' : o.type === 'boost' ? '✨' : '🎒';
+        out.push(['t' + o.id, t, { kind: 'token', o }]);
+      }
+      return out;
+    }
+    if (shopMode === 'sell') {
+      S.bag.map((it, i) => [it, i]).filter(([it]) => shopCat === 'all' || (SELL_CATS[shopCat] ? SELL_CATS[shopCat](it) : !SELL_CATS.weapons(it) && !SELL_CATS.armor(it)))
+        .sort((x, y) => y[0].rarity - x[0].rarity).forEach(([it, i]) => out.push(['s' + i, { item: it, price: short(it.value) }, { kind: 'sell', it, i }]));
+      return out;
+    }
+    const cat = (c) => shopCat === 'all' || shopCat === c;
+    if (cat('gear')) S.shop.items.forEach((it, i) => out.push(['g' + i, { item: it, price: short(it.price), dim: S.gold < it.price }, { kind: 'gear', it, i }]));
+    if (cat('potions')) for (const p of R.POTIONS) out.push(['p' + p.key, { img: SP.url('i_potion', 2), color: '#6a4a8a', have: S.res.potions[p.key] || '', price: short(p.price), dim: S.gold < p.price }, { kind: 'potion', p }]);
+    if (cat('ammo')) {
+      const uses = [stats.ranged].concat(Pt.members().map((c) => Pt.statsOf(c).ranged)).filter(Boolean).map((r) => r.ammo);
+      for (const k of Object.keys(R.AMMO).sort((a, b) => (uses.indexOf(b) >= 0) - (uses.indexOf(a) >= 0))) out.push(['a' + k, { img: FX.weaponIcon(AMMO_ICON[k] || 'dart', 0, 32), have: (S.res.ammo && S.res.ammo[k]) || '', price: short(R.AMMO[k].price), dim: S.gold < R.AMMO[k].price, color: uses.indexOf(k) >= 0 ? 'var(--ember)' : '' }, { kind: 'ammo', k, inUse: uses.indexOf(k) >= 0 }]);
+    }
+    if (cat('supplies')) {
+      for (const k of ['rations', 'stew']) { const F = Bg.FOODS[k], pr = Bg.priceOf(k); out.push(['f' + k, { emo: F.icon, have: S.food[k] || '', price: short(pr), dim: !town || S.gold < pr }, { kind: 'food', k, F, pr, town }]); }
+      const c = Bg.nextGold(); if (c) out.push(['bag', { emo: '🎒', price: short(c), dim: !town || S.gold < c }, { kind: 'bagup', c, town }]);
+    }
+    return out;
+  }
+  function shopDrawer(d) {
+    const head = (name, color, sub) => '<div class="sdhead"><b style="color:' + (color || 'var(--text)') + '">' + name + '</b></div>' + (sub ? '<div class="muted">' + sub + '</div>' : '');
+    const btn = (attrs, text, primary, off) => '<button class="btn small' + (primary ? ' primary' : '') + '" ' + attrs + (off ? ' disabled' : '') + '>' + text + '</button>';
+    const forWho = (it) => { const o = Pt.members().length ? '<span class="sdfor"><button class="mstep" data-mstep="-1" aria-label="Previous member">◀</button>' + esc(V().isHero ? S.name : V().name) + '<button class="mstep" data-mstep="1" aria-label="Next member">▶</button></span>' : ''; return '<div class="sdcmp">' + swapLine(it, V()).replace(/<div class="row"><span>[^<]*<\/span>/, '<div class="row">' + o) + '</div>'; };
+    let h = '';
+    if (d.kind === 'gear' || d.kind === 'sell' || (d.kind === 'token' && d.o.type === 'gear')) {
+      const it = d.it || d.o.item;
+      h += head(esc(it.name), R.RARITIES[it.rarity].color, R.RARITIES[it.rarity].name + ' ' + R.SLOT_NAMES[it.slot] + ' · ' + propsText(it)) + forWho(it);
+      if (d.kind === 'gear') h += '<div class="sdbtns">' + btn('data-shopitem="' + d.i + '"', 'Details') + btn('data-buy="' + d.i + '"', 'Buy for ' + fmt(it.price) + 'g', true, S.gold < it.price || Bg.full()) + '</div>';
+      else if (d.kind === 'sell') h += '<div class="sdbtns">' + btn('data-selldetail="' + d.i + '"', 'Details') + btn('data-sellidx="' + d.i + '"', 'Sell for ' + fmt(it.value) + 'g', true, inFight() && !!posOf(it)) + '</div>';
+      else h += '<div class="sdbtns">' + btn('data-tbuy="' + d.o.id + '"', d.o.sold ? 'Sold' : 'Trade 🎟 ' + d.o.price, true, d.o.sold || S.tokens < d.o.price) + '</div>';
+    } else if (d.kind === 'token') {
+      const o = d.o, sub = o.type === 'skip' ? 'Kept until you use it in a rest.' : o.type === 'boost' ? 'Starts now.' : o.type === 'bag' ? 'Bigger Bag of Holding.' : 'For your Bag.';
+      h += head(esc(Wd.offerName(o)), '', sub) + '<div class="sdbtns">' + btn('data-tbuy="' + o.id + '"', o.sold ? 'Sold' : 'Trade 🎟 ' + o.price, true, o.sold || S.tokens < o.price) + '</div>';
+    } else if (d.kind === 'potion') {
+      const p = d.p;
+      h += head(esc(p.name), '#d6a6ff', R.diceText(p.dice, p.bonus) + ' HP · drunk in a fight when needed · you have ' + (S.res.potions[p.key] || 0)) + '<div class="sdbtns">' + btn('data-pot="' + p.key + '" data-n="5"', '×5 · ' + fmt(p.price * 5) + 'g', false, S.gold < p.price * 5) + btn('data-pot="' + p.key + '" data-n="1"', 'Buy for ' + fmt(p.price) + 'g', true, S.gold < p.price) + '</div>';
+    } else if (d.kind === 'ammo') {
+      const A = R.AMMO[d.k];
+      h += head(esc(A.name), '', 'A bundle of ' + R.AMMO_BUNDLE + ' · you have ' + ((S.res.ammo && S.res.ammo[d.k]) || 0) + (d.inUse ? ' · in use' : '')) + '<div class="sdbtns">' + btn('data-ammo="' + d.k + '" data-n="5"', '×5 · ' + fmt(A.price * 5) + 'g', false, S.gold < A.price * 5) + btn('data-ammo="' + d.k + '" data-n="1"', 'Buy ' + R.AMMO_BUNDLE + ' for ' + fmt(A.price) + 'g', true, S.gold < A.price) + '</div>';
+    } else if (d.kind === 'food') {
+      h += head(d.F.icon + ' ' + esc(d.F.name), '', esc(d.F.text) + ' · you have ' + (S.food[d.k] || 0) + (d.town ? '' : ' · sold in town')) + '<div class="sdbtns">' + btn('data-food="' + d.k + '" data-n="10"', '×10 · ' + fmt(d.pr * 10) + 'g', false, !d.town || S.gold < d.pr * 10) + btn('data-food="' + d.k + '" data-n="1"', 'Buy for ' + fmt(d.pr) + 'g', true, !d.town || S.gold < d.pr) + '</div>';
+    } else if (d.kind === 'bagup') {
+      h += head('🎒 Bigger bag', '', '+5 slots (now ' + Bg.max() + ')' + (d.town ? '' : ' · sold in town')) + '<div class="sdbtns">' + btn('data-bagup', 'Buy for ' + fmt(d.c) + 'g', true, !d.town || S.gold < d.c) + '</div>';
+    }
+    return '<div class="sdrawer">' + h + '</div>';
+  }
   function shopPanel() {
-    const tabs = '<div class="subtabs">' + [['shop', 'Shop'], ['tokens', 'Tokens 🎟 ' + S.tokens]].map(([k, n]) => '<button data-spage="' + k + '"' + (k === shopPage ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div>';
-    if (shopPage === 'tokens') return tabs + Wd.tokenShopHtml();
-    let h = tabs + Bg.shopHtml() + '<h3>Potions</h3>';
-    for (const p of R.POTIONS) {
-      const n = S.res.potions[p.key] || 0;
-      h += '<div class="row"><span><img class="coin" src="' + SP.url('i_potion', 2) + '"> ' + p.name + ' <span class="muted">' + R.diceText(p.dice, p.bonus) + ' HP · have ' + n + '</span></span>' +
-        '<span style="display:flex;gap:4px"><button class="btn small" data-pot="' + p.key + '" data-n="1"' + (S.gold < p.price ? ' disabled' : '') + '>' + fmt(p.price) + 'g</button>' +
-        '<button class="btn small" data-pot="' + p.key + '" data-n="5"' + (S.gold < p.price * 5 ? ' disabled' : '') + '>×5</button></span></div>';
-    }
-    // ammunition: bundles of 20 (5e prices); what your Ranged slot (or your companion's) uses is listed first
-    const uses = [stats.ranged, Pt.comp() && Pt.statsOf(Pt.comp()).ranged].filter(Boolean).map((r) => r.ammo);
-    h += '<h3>Ammunition <span class="muted">· bundles of ' + R.AMMO_BUNDLE + '</span></h3>';
-    for (const k of Object.keys(R.AMMO).sort((a, b) => (uses.indexOf(b) >= 0) - (uses.indexOf(a) >= 0))) {
-      const A = R.AMMO[k], n = (S.res.ammo && S.res.ammo[k]) || 0;
-      h += '<div class="row"><span>' + A.name + ' <span class="muted">have ' + n + (uses.indexOf(k) >= 0 ? ' · in use' : '') + '</span></span>' +
-        '<span style="display:flex;gap:4px"><button class="btn small" data-ammo="' + k + '" data-n="1"' + (S.gold < A.price ? ' disabled' : '') + '>' + fmt(A.price) + 'g</button>' +
-        '<button class="btn small" data-ammo="' + k + '" data-n="5"' + (S.gold < A.price * 5 ? ' disabled' : '') + '>×5</button></span></div>';
-    }
-    h += '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px"><h3>Gear</h3><button class="btn small" data-restock' + (S.gold < restockCost() ? ' disabled' : '') + '>Restock ' + fmt(restockCost()) + 'g</button></div>';
-    S.shop.items.forEach((it, i) => {
-      h += '<div class="row"><span style="display:flex;gap:8px;align-items:center;cursor:pointer" data-shopitem="' + i + '"><span style="width:36px;flex:none">' + cellHtml(it, '', null, HERO_VIEW) + '</span><span>' + rarSpan(it) + '<br><span class="muted">' + propsText(it) + '</span></span></span>' +
-        '<button class="btn small" data-buy="' + i + '"' + (S.gold < it.price || Bg.full() ? ' disabled' : '') + '>' + fmt(it.price) + 'g</button></div>';
-    });
-    if (!S.shop.items.length) h += '<p class="muted">Sold out. Restocks when you reach a town.</p>';
-    else h += '<p class="muted">Tap an item to see how it compares with what you wear.</p>';
+    const modes = [['buy', 'Buy'], ['sell', 'Sell'], ['tokens', 'Tokens']];
+    let h = '<div class="shead"><div class="subtabs">' + modes.map(([k, n]) => '<button data-smode="' + k + '"' + (k === shopMode ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div>' +
+      '<span class="swallet">' + (shopMode === 'tokens' ? '🎟 ' + S.tokens : '<img class="coin" src="' + SP.url('i_coin', 2) + '"> ' + fmt(S.gold)) + '</span></div>';
+    const cats = shopMode === 'buy' ? [['all', 'All'], ['gear', 'Gear'], ['potions', 'Potions'], ['ammo', 'Ammo'], ['supplies', 'Supplies']] : shopMode === 'sell' ? [['all', 'All'], ['weapons', 'Weapons'], ['armor', 'Armor'], ['jewelry', 'Jewelry']] : [];
+    if (cats.length && !cats.some(([k]) => k === shopCat)) shopCat = 'all';
+    if (cats.length) h += '<div class="chips">' + cats.map(([k, n]) => '<button data-scat="' + k + '"' + (k === shopCat ? ' class="on"' : '') + '>' + n + '</button>').join('') + '</div>';
+    const list = shopEntries();
+    if (!list.some(([k]) => k === shopSel)) shopSel = list.length ? list[0][0] : '';
+    h += list.length ? '<div class="bag sgrid">' + list.map(([k, t]) => shopTile(k, t)).join('') + '</div>' : '<p class="muted">' + (shopMode === 'sell' ? 'Nothing in your bag to sell.' : 'Nothing here.') + '</p>';
+    if (shopMode === 'buy' && (shopCat === 'all' || shopCat === 'gear')) h += '<div class="row"><span class="muted">' + (S.shop.items.length ? 'Gear restocks after each boss.' : 'Gear sold out. It restocks after each boss.') + '</span><button class="btn small" data-restock' + (S.gold < restockCost() ? ' disabled' : '') + '>Restock ' + fmt(restockCost()) + 'g</button></div>';
+    if (shopMode === 'sell') h += '<div class="row"><span class="muted">Equipped gear is not listed.</span><button class="btn small" data-sellall>Sell all Common</button></div>';
+    if (shopMode === 'tokens') h += '<p class="muted">New offers each day. Earn tokens from quests.</p>';
+    const sel = list.find(([k]) => k === shopSel);
+    if (sel) h += shopDrawer(sel[2]);
     return h;
   }
 
@@ -1326,7 +1385,11 @@
       sfx('buy'); S.gold -= pt.price * n; S.res.potions[pt.key] = (S.res.potions[pt.key] || 0) + n; dirty = true;
     });
     p.querySelectorAll('[data-buy]').forEach((b) => b.onclick = () => buyItem(+b.dataset.buy));
-    p.querySelectorAll('[data-spage]').forEach((b) => b.onclick = () => { shopPage = b.dataset.spage; renderPanel(); });
+    p.querySelectorAll('[data-smode]').forEach((b) => b.onclick = () => { shopMode = b.dataset.smode; shopSel = ''; renderPanel(); });
+    p.querySelectorAll('[data-scat]').forEach((b) => b.onclick = () => { shopCat = b.dataset.scat; shopSel = ''; renderPanel(); });
+    p.querySelectorAll('[data-ssel]').forEach((b) => b.onclick = () => { shopSel = b.dataset.ssel; renderPanel(); });
+    p.querySelectorAll('[data-selldetail]').forEach((b) => b.onclick = () => { const i = +b.dataset.selldetail; if (S.bag[i]) itemModal(S.bag[i], 'bag', i, HERO_VIEW); });
+    p.querySelectorAll('[data-sellidx]').forEach((b) => b.onclick = () => { const i = +b.dataset.sellidx, it = S.bag[i]; if (!it) return; S.bag.splice(i, 1); S.gold += it.value; sfx('buy'); toast('Sold ' + rarSpan(it) + ' +' + fmt(it.value) + 'g'); dirty = true; save(); });
     p.querySelectorAll('[data-tbuy]').forEach((b) => b.onclick = () => { Wd.buyToken(+b.dataset.tbuy); dirty = true; });
     p.querySelectorAll('[data-ammo]').forEach((b) => b.onclick = () => {
       const k = b.dataset.ammo, n = +b.dataset.n, A = R.AMMO[k];

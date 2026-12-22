@@ -179,7 +179,7 @@
       p.querySelectorAll('[data-food]').forEach((b) => b.onclick = () => { if (S().travel.at != null && buyFood(b.dataset.food, +b.dataset.n)) api.dirty(); });
       const u = p.querySelector('[data-bagup]'); if (u) u.onclick = buyUpgrade;
     }
-    return { ensure, max, used, full, buyUpgrade, tokenUpgrade, holdingDrop, addFood, buyFood, priceOf, roadStep, restStart, restEnd, eat, applyTo, xpMult, buffKey,
+    return { nextGold, ensure, max, used, full, buyUpgrade, tokenUpgrade, holdingDrop, addFood, buyFood, priceOf, roadStep, restStart, restEnd, eat, applyTo, xpMult, buffKey,
       headHtml, consumablesHtml, questItemsHtml, shopHtml, bind, FOODS, TOKEN_SLOTS };
   };
 })(window);

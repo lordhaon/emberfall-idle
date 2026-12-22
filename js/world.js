@@ -831,7 +831,7 @@
     // finished guild contracts, for the hand-in list at a hall
     const guildDone = () => S().quests.log.filter((q) => q.guild && q.done && !q.claimed);
 
-    return { townCard, addShared, ensure, daily, onKill, rollStep, area, say, panelMap: panelMapTabs, bindMap, tokenShopHtml, buyToken, allowed, makeQuest, randomType, zoneStage, ZONE_LEVEL,
+    return { townCard, addShared, ensure, daily, onKill, rollStep, area, say, panelMap: panelMapTabs, bindMap, tokenShopHtml, tokenShop, offerName, buyToken, allowed, makeQuest, randomType, zoneStage, ZONE_LEVEL,
       questWindow, bindQuestWindow, readyIn, claim, guildDone, questCard,
       here, townById, has, hear, addTime, toMorning, gameDay, timeText, askAround, buyMap, mapInfo, holdFor, spawnOf, event, groupOf, zoneTop, potionKey, checkDone, QUEST_ITEMS };
   };
