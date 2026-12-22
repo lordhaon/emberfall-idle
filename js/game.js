@@ -94,7 +94,7 @@
     return s;
   }
   function save() {
-    if (!S) return;
+    if (!S || window.EFSyncBlocked) return;   // an account save is being loaded in
     S.lastSeen = Date.now();
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { /* storage full or blocked */ }
   }
@@ -981,6 +981,7 @@
     h += '<div class="row"><span>Auto-sell new drops</span><select data-autosell>' +
       '<option value="-1"' + (sell === -1 ? ' selected' : '') + '>Off</option>' +
       R.RARITIES.slice(0, 3).map((r, i) => '<option value="' + i + '"' + (sell === i ? ' selected' : '') + '>' + r.name + (i ? ' and below' : '') + '</option>').join('') + '</select></div>';
+    h += Sy.html();
     h += '<h3 style="margin-top:14px">About</h3><p class="muted">Emberfall Idle — rules follow D&amp;D 5e: d20 + modifier vs AC, damage dice, six ability scores, races, levels 1-20. Your hero keeps fighting for up to 8 hours while the app is closed. Art and effects drawn with pixelfx (MIT).</p>';
     h += '<div class="row"><span class="muted">Offline progress cap</span><span>8 hours</span></div>';
     h += '<div class="row"><span class="muted">Record</span><span>' + S.stats.kills + ' kills · ' + S.stats.bosses + ' bosses · ' + S.stats.downs + ' downs</span></div>';
@@ -990,6 +991,7 @@
 
   function bindPanel() {
     const p = $('panel');
+    Sy.bind(p);
     p.querySelectorAll('[data-asi]').forEach((b) => b.onclick = () => { const a = b.dataset.asi; asiPick[a] = (asiPick[a] || 0) + 1; renderPanel(); });
     const rs = p.querySelector('[data-asireset]'); if (rs) rs.onclick = () => { asiPick = {}; renderPanel(); };
     const ok = p.querySelector('[data-asiok]'); if (ok) ok.onclick = () => {
@@ -1157,6 +1159,7 @@
       const rc = R.RACES[race], sb = rc.sub && rc.sub[sub];
       const bonus = R.raceBonus(race, sub);
       let h = '<h1>EMBERFALL</h1><div class="sub">Create your hero</div>';
+      if (Sy.on) h += '<button class="btn" data-mbload style="margin-bottom:8px">Have a hero in your Midnight Bitworks account? Sign in</button>';
       h += '<input type="text" id="cName" maxlength="16" placeholder="Hero name" value="' + esc(name) + '">';
       h += '<h3 style="margin-top:14px">Race</h3><div class="races">' + Object.keys(R.RACES).map((k) => '<button class="racecard' + (k === race ? ' sel' : '') + '" data-race="' + k + '">' + R.RACES[k].name + '</button>').join('') + '</div>';
       if (rc.sub) h += '<div class="subs">' + Object.keys(rc.sub).map((k) => '<button class="btn small' + (k === sub ? ' sel' : '') + '" data-sub="' + k + '"' + (rc.sub[k].color ? ' style="border-color:' + rc.sub[k].color + '"' : '') + '>' + rc.sub[k].name + '</button>').join('') + '</div>';
@@ -1197,6 +1200,7 @@
         if (mode === 'roll') rolled = R.ABILITIES.map(() => R.roll4d6());
         assign = suggested(values()); swapSel = null; render();
       });
+      const ml = el.querySelector('[data-mbload]'); if (ml) ml.onclick = () => Sy.signIn();
       $('cGo').onclick = () => {
         clearInterval(previewTimer);
         S = newSave((name || '').trim() || 'Hero', cls, race, sub, Object.assign({}, assign));
@@ -1211,6 +1215,8 @@
   }
 
   // ---------- the world: zone maps and the quest board (js/world.js) ----------
+  // the Midnight Bitworks account in the Android app: Google sign-in and save sync (js/sync.js)
+  const Sy = window.EFSync({ save: () => save(), refresh: () => { dirty = true; }, modal: (h, b) => modal(h, b), esc });
   // the Bag of Holding: space, food and exhaustion (js/bag.js)
   const Bg = window.EFBag({
     R, esc, fmt, toast, sfx, save,

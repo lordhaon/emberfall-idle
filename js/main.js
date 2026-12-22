@@ -16,7 +16,11 @@ w.onload = () => {
       const pt = document.createElement('script'); pt.src = 'js/party.js';
       pt.onload = () => {   // then story.js (the campaign), then game.js
         const st = document.createElement('script'); st.src = 'js/story.js';
-        st.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+        st.onload = () => {   // then sync.js (the account in the Android app), then game.js
+          const sy = document.createElement('script'); sy.src = 'js/sync.js';
+          sy.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+          document.body.appendChild(sy);
+        };
         document.body.appendChild(st);
       };
       document.body.appendChild(pt);

@@ -13,10 +13,13 @@ android {
         applicationId 'com.midnightbitworks.emberfall'
         minSdk 24
         targetSdk 35
-        versionCode 13
-        versionName '0.1.12'
+        versionCode 14
+        versionName '0.1.13'
         // AdMob: Google's test IDs until real ones are set in keystore.properties (admobApp, admobRewarded)
         manifestPlaceholders = [admobApp: ks.getProperty('admobApp', 'ca-app-pub-3940256099942544~3347511713')]
+        // the Midnight Bitworks account (midnightbitworks.com): Google sign-in asks for a token for the site's web client ID (public, not a secret)
+        buildConfigField 'String', 'MB_API', '"https://midnightbitworks.com"'
+        buildConfigField 'String', 'MB_CLIENT_ID', '"414146904594-l02g1v0leqcplk3nqt4nea0ugpdbrujb.apps.googleusercontent.com"'
         buildConfigField 'String', 'AD_UNIT', '"' + ks.getProperty('admobRewarded', 'ca-app-pub-3940256099942544/5224354917') + '"'
     }
     buildFeatures { buildConfig true }
@@ -47,4 +50,8 @@ android {
 dependencies {
     implementation 'com.google.android.gms:play-services-ads:24.4.0'
     implementation 'com.google.android.ump:user-messaging-platform:3.2.0'
+    // Google sign-in for the Midnight Bitworks account
+    implementation 'androidx.credentials:credentials:1.5.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.5.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
 }

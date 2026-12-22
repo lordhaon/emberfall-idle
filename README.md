@@ -11,6 +11,7 @@ A hybrid idle / turn-based pixel-fantasy RPG for Android, on D&D 5e-style dice r
 - `js/bag.js` — the Bag of Holding: bag space (gear one slot each, potions and food 20 to a slot), bag upgrades (levels, gold, tokens, the Bag of Holding drop), food and 5e exhaustion from going without rations.
 - `js/party.js` — the party: one NPC companion (full 5e class at your level, own gear, bag and turns, joins on their own terms with a three-strike rule), escorts, and the Wayfarers' Guild (hall in every town: ranks, contracts, hirelings, monster parts).
 - `js/story.js` — the campaign, "The Ember Ward": four acts (one per zone, a guide in each base town), story quests, dialogue with choices, act rewards; finishing an act opens the next zone.
+- `js/sync.js` — the Midnight Bitworks account in the Android app: Google sign-in (done by `MainActivity`, which keeps the token) and save sync with midnightbitworks.com; the player picks when saves differ. Does nothing in a browser.
 - `js/combat.js` — turns, rests, the idle hero's choices. Shared by idle fights, the boss fight and offline progress.
 - `js/main.js` — start-up: loads the pixelfx scene (ES module), then `game.js`.
 - `js/scene.js` — the battle scene drawn with pixelfx: zone backdrop, hero, monsters, and every hit, spell and number as a pixelfx effect. `window.EFX`.
