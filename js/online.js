@@ -1,6 +1,6 @@
 // Emberfall Idle — the Online tab (DESIGN-ONLINE.md). Your hero tag (Name#1234) and profile card, friends, chat
-// (friends' messages, the party room with a friend whose hero you borrow or who borrows yours, a global room and one
-// per zone), and borrowing a friend's hero as your companion (party.js joinFriend).
+// (friends' messages, a party room with each friend whose hero you borrow or who borrows yours, a global room and
+// one per zone), and borrowing up to 3 friends' heroes into your party (party.js joinFriend).
 // Everything goes through the Midnight Bitworks account (js/sync.js: Sy.api / Sy.where); other players never see
 // the Google name, only the tag and the card the server builds from the synced save.
 // window.EFOnline(api) returns { html, bind, open, friendGone } for game.js.
@@ -18,7 +18,7 @@
     let state = 'loading';     // loading | none | out | in
     let hero = null, check = null, look = null, lookTag = '', msg = '', busy = false, loaded = 0;
     let sub = 'me', social = null, socialAt = 0, socialBusy = false;
-    let room = 'global';       // global | z0..z3 | dm:<tag> | party | party:<tag>
+    let room = 'global';       // global | z0..z3 | dm:<tag> | party:<tag>
     const rooms = {};          // room -> { list, last, canPost, why }
     let draft = '', chatFocus = false, chatNote = '', chatBusy = false, sendBusy = false;
     let goneByServer = false;
@@ -27,7 +27,8 @@
     const Pt = () => api.party();
     const chatOff = () => !!(S() && S().settings && S().settings.chatOff);
     const roomPath = (r) => r.startsWith('dm:') ? 'dm/' + slug(r.slice(3)) : r.startsWith('party:') ? 'party/' + slug(r.slice(6)) : r;
-    const roomName = (r) => r === 'global' ? 'Global' : r.startsWith('z') ? (ZONE_ROOMS.find((z) => z[0] === r) || [0, r])[1] : r.startsWith('dm:') ? r.slice(3) : r === 'party' ? 'Party' : 'Party: ' + r.slice(6);
+    const roomName = (r) => r === 'global' ? 'Global' : r.startsWith('z') ? (ZONE_ROOMS.find((z) => z[0] === r) || [0, r])[1] : r.startsWith('dm:') ? r.slice(3) : 'Party: ' + r.slice(6);
+    const borrowing = () => (social && social.borrowing) || [];
 
     async function load(force) {
       if (busy || (!force && Date.now() - loaded < 30000)) return;
@@ -52,12 +53,9 @@
         if (!r.ok) return;
         social = r.body; socialAt = Date.now();
         await collectMail(social.mail || []);
-        // the friend took their hero home (or unfriended you)
-        const c = S() && Pt() && Pt().comp();
-        if (c && c.src === 'friend' && (!social.borrowing || social.borrowing.id !== c.bid) && Date.now() - (c.bornAt || 0) > 20000) {
-          goneByServer = true;
-          Pt().leave('called home by ' + c.terms.tag, true);
-          goneByServer = false;
+        // a friend took their hero home (or unfriended you)
+        if (S() && Pt()) for (const f of Pt().friends().slice()) {
+          if (!borrowing().some((b) => b.id === f.bid) && Date.now() - (f.bornAt || 0) > 20000) Pt().sendHome(f, 'called home by ' + f.terms.tag, false, true);
         }
         badge();
       } finally { socialBusy = false; api.refresh(); }
@@ -81,7 +79,7 @@
       let n = (social.incoming || []).length;
       if (!chatOff()) {
         n += (social.friends || []).reduce((a, f) => a + (f.unread || 0), 0);
-        if (social.borrowing) n += social.borrowing.unread || 0;
+        n += borrowing().reduce((a, b) => a + (b.unread || 0), 0);
         n += (social.lentTo || []).reduce((a, l) => a + (l.unread || 0), 0);
       }
       let i = b.querySelector('.obadge');
@@ -110,8 +108,7 @@
         if (social) {
           const f = r.startsWith('dm:') && (social.friends || []).find((x) => x.tag === r.slice(3));
           if (f && f.unread) { f.unread = 0; badge(); }
-          if (r === 'party' && social.borrowing) { social.borrowing.unread = 0; badge(); }
-          if (r.startsWith('party:')) { const l = (social.lentTo || []).find((x) => x.tag === r.slice(6)); if (l) { l.unread = 0; badge(); } }
+          if (r.startsWith('party:')) { for (const l of [...borrowing(), ...(social.lentTo || [])]) if (l.tag === r.slice(6)) l.unread = 0; badge(); }
         }
       } finally { chatBusy = false; }
     }
@@ -178,27 +175,21 @@
     const block = (tag) => act('PUT', '/api/emberfall/block/' + slug(tag), tag + ' is blocked.');
     async function borrow(f) {
       if (!S()) return;
-      const p = Pt(), c = p.comp();
-      const go = async () => {
-        const r = await api.Sy.api('PUT', '/api/emberfall/borrow/' + slug(f.tag), {});
-        if (!r.ok) { msg = (r.body && r.body.error) || 'Could not borrow (' + r.status + ').'; api.refresh(); return; }
-        if (p.comp()) { goneByServer = true; p.leave('', true, true); goneByServer = false; }
-        if (p.joinFriend(r.body.hero, r.body.borrow, r.body.sharePct)) { p.comp().bornAt = Date.now(); msg = r.body.hero.name + ' joins you. ' + f.tag + ' gets ' + r.body.sharePct + '% of the gold you earn together.'; }
-        else msg = 'That hero could not join.';
-        loadSocial(true);
-      };
-      if (c && c.src !== 'friend') {
-        api.modal('<h3>Borrow ' + esc(f.hero || f.tag) + '?</h3><p>' + esc(c.name) + ' is with you now. One companion at a time: ' + esc(c.name) + ' leaves (with their own gear and bag).</p>', [
-          { text: 'Keep ' + c.name },
-          { text: 'Part ways and borrow', primary: true, fn: () => { p.leave('you parted ways', true); go(); } },
-        ]);
-      } else go();
+      const p = Pt();
+      if (p.friends().length >= p.MAX_FRIENDS && !p.friends().some((x) => x.terms.tag === f.tag)) { msg = 'Your party has ' + p.MAX_FRIENDS + ' friends\' heroes already. Send one home first (Party tab).'; api.refresh(); return; }
+      const r = await api.Sy.api('PUT', '/api/emberfall/borrow/' + slug(f.tag), {});
+      if (!r.ok) { msg = (r.body && r.body.error) || 'Could not borrow (' + r.status + ').'; api.refresh(); return; }
+      if (p.joinFriend(r.body.hero, r.body.borrow, r.body.sharePct)) {
+        const nf = p.friends().find((x) => x.bid === r.body.borrow.id); if (nf) nf.bornAt = Date.now();
+        msg = r.body.hero.name + ' joins your party. ' + f.tag + ' gets ' + r.body.sharePct + '% of the gold you earn together.';
+      } else msg = 'That hero could not join.';
+      loadSocial(true);
     }
-    // party.js: the borrowed hero left the party (sent home here, not by the server)
-    function friendGone() {
-      if (room === 'party') room = 'global';
-      if (goneByServer) return;
-      api.Sy.api('DELETE', '/api/emberfall/borrow').then(() => loadSocial(true));
+    // party.js: a friend's hero left the party; tell the server unless the server sent it home
+    function friendGone(c, byServer) {
+      if (c && room === 'party:' + c.terms.tag) room = 'global';
+      if (byServer || goneByServer || !c) return;
+      api.Sy.api('DELETE', '/api/emberfall/borrow/' + slug(c.terms.tag)).then(() => loadSocial(true));
     }
 
     // ---------- the tab ----------
@@ -240,16 +231,16 @@
       }
       if (!social) return h + '<p class="muted">Loading friends…</p>';
       if (social.incoming.length) h += '<h4>Friend requests</h4>' + social.incoming.map((f) => '<div class="row"><span>' + esc(f.tag) + ' <span class="muted">' + esc(f.hero) + ' · level ' + f.level + '</span></span><span><button class="btn small primary" data-onadd="' + esc(f.tag) + '">Accept</button> <button class="btn small" data-onremove="' + esc(f.tag) + '">Decline</button></span></div>').join('');
-      const c = S() && Pt() && Pt().comp();
-      if (social.borrowing) {
-        h += '<h4>With you now</h4><div class="quest bonus"><div class="qr"><span><b>' + esc(social.borrowing.hero) + '</b> <span class="muted">' + esc(social.borrowing.tag) + '\'s hero</span>' + unreadTag(social.borrowing.unread) + '</span></div>' +
-          '<div class="npcacts"><button class="btn small" data-onroom="party">Chat with ' + esc(social.borrowing.tag) + '</button>' + (c && c.src === 'friend' ? '<button class="btn small" data-onsendhome>Send home</button>' : '') + '</div></div>';
+      const bs = borrowing(), full = bs.length >= social.maxBorrows;
+      if (bs.length) {
+        h += '<h4>In your party (' + bs.length + ' / ' + social.maxBorrows + ')</h4>' + bs.map((b) => '<div class="quest bonus"><div class="qr"><span><b>' + esc(b.hero) + '</b> <span class="muted">' + esc(b.tag) + '\'s hero</span>' + unreadTag(b.unread) + '</span></div>' +
+          '<div class="npcacts"><button class="btn small" data-onroom="party:' + esc(b.tag) + '">Chat with ' + esc(b.tag) + '</button><button class="btn small" data-onsendhome="' + esc(b.tag) + '">Send home</button></div></div>').join('');
       }
       h += '<h4>Friends (' + social.friends.length + ')</h4>';
       if (!social.friends.length) h += '<p class="muted">No friends yet. Find a hero by tag and add them, or tap a name in chat.</p>';
       h += social.friends.map((f) => '<div class="quest"><div class="qr"><span>' + dot(f.online) + ' <b>' + esc(f.tag) + '</b>' + unreadTag(f.unread) + '<br><span class="muted">' + esc(f.hero) + ' · ' + esc(api.heroLine(f)) + ' · ' + esc(f.zoneName) + '</span></span></div>' +
         '<div class="npcacts"><button class="btn small" data-onroom="dm:' + esc(f.tag) + '">Message</button>' +
-        (f.lend ? '<button class="btn small" data-onborrow="' + esc(f.tag) + '"' + (social.borrowing && social.borrowing.tag === f.tag ? ' disabled' : '') + '>Borrow hero<small>' + social.sharePct + '% of gold to them</small></button>' : '<button class="btn small" disabled>Not lending</button>') +
+        (!f.lend ? '<button class="btn small" disabled>Not lending</button>' : bs.some((b) => b.tag === f.tag) ? '<button class="btn small" disabled>In your party</button>' : '<button class="btn small" data-onborrow="' + esc(f.tag) + '"' + (full ? ' disabled' : '') + '>Borrow hero<small>' + (full ? 'party full' : social.sharePct + '% of gold to them') + '</small></button>') +
         '<button class="btn small" data-onprofile="' + esc(f.tag) + '">Profile</button><button class="btn small" data-onmore="' + esc(f.tag) + '">More</button></div></div>').join('');
       if (social.outgoing.length) h += '<h4>Waiting for them</h4>' + social.outgoing.map((f) => '<div class="row"><span>' + esc(f.tag) + '</span><button class="btn small" data-onremove="' + esc(f.tag) + '">Cancel</button></div>').join('');
       if (social.blocked.length) h += '<details><summary class="muted">Blocked (' + social.blocked.length + ')</summary>' + social.blocked.map((f) => '<div class="row"><span>' + esc(f.tag) + '</span><button class="btn small" data-onunblock="' + esc(f.tag) + '">Unblock</button></div>').join('') + '</details>';
@@ -259,12 +250,12 @@
       if (chatOff()) return '<p class="muted">Chat is off: no messages are shown, from anyone.</p><button class="btn" data-onchaton>Turn chat on</button>';
       let h = '<div class="subtabs orooms"><button data-onroom="global"' + (room === 'global' ? ' class="on"' : '') + '>Global</button>' +
         ZONE_ROOMS.map(([k, n]) => '<button data-onroom="' + k + '"' + (room === k ? ' class="on"' : '') + '>' + n + '</button>').join('');
-      if (social && social.borrowing) h += '<button data-onroom="party"' + (room === 'party' ? ' class="on"' : '') + '>Party' + (social.borrowing.unread ? ' <i class="sdot"></i>' : '') + '</button>';
-      if (room.startsWith('dm:') || room.startsWith('party:')) h += '<button class="on">' + esc(roomName(room)) + '</button>';
+      for (const b of borrowing()) h += '<button data-onroom="party:' + esc(b.tag) + '"' + (room === 'party:' + b.tag ? ' class="on"' : '') + '>Party: ' + esc(b.hero) + (b.unread ? ' <i class="sdot"></i>' : '') + '</button>';
+      if (room.startsWith('dm:') || (room.startsWith('party:') && !borrowing().some((b) => room === 'party:' + b.tag))) h += '<button class="on">' + esc(roomName(room)) + '</button>';
       h += '</div>';
       const d = roomData(room);
       if (room.startsWith('dm:')) h += '<p class="muted">Only you and ' + esc(room.slice(3)) + ' see these messages.</p>';
-      else if (room === 'party' || room.startsWith('party:')) h += '<p class="muted">The party room: you and the friend whose hero is travelling with ' + (room === 'party' ? 'you' : 'them') + '.</p>';
+      else if (room.startsWith('party:')) h += '<p class="muted">The party room: you and ' + esc(room.slice(6)) + ', while one of you has the other\'s hero.</p>';
       h += '<div class="olog" id="onLog">' + logHtml() + '</div>';
       if (d.canPost) h += '<div class="row osay"><input type="text" id="onSay" maxlength="200" placeholder="Message ' + esc(roomName(room)) + '" autocomplete="off"><button class="btn primary" data-onsend>Send</button></div>';
       else h += '<p class="muted">' + esc(d.why || 'You can read this room but not write in it yet.') + '</p>';
@@ -292,7 +283,7 @@
         return h;
       }
       const reqs = social ? social.incoming.length : 0;
-      const unread = social && !chatOff() ? social.friends.reduce((a, f) => a + (f.unread || 0), 0) + (social.borrowing ? social.borrowing.unread || 0 : 0) : 0;
+      const unread = social && !chatOff() ? social.friends.reduce((a, f) => a + (f.unread || 0), 0) + borrowing().reduce((a, b) => a + (b.unread || 0), 0) : 0;
       h += '<div class="subtabs"><button data-onsub="me"' + (sub === 'me' ? ' class="on"' : '') + '>' + esc(hero.tag) + '</button>' +
         '<button data-onsub="friends"' + (sub === 'friends' ? ' class="on"' : '') + '>Friends' + (reqs || unread ? ' <i class="sdot"></i>' : '') + '</button>' +
         '<button data-onsub="chat"' + (sub === 'chat' ? ' class="on"' : '') + '>Chat</button></div>';
@@ -320,7 +311,7 @@
       all('[data-onunblock]', (b) => act('DELETE', '/api/emberfall/block/' + slug(b.dataset.onunblock), b.dataset.onunblock + ' is unblocked.'));
       all('[data-onprofile]', (b) => lookUp(b.dataset.onprofile));
       all('[data-onborrow]', (b) => { const f = social.friends.find((x) => x.tag === b.dataset.onborrow); if (f) borrow(f); });
-      all('[data-onsendhome]', () => { const c = Pt().comp(); if (c && c.src === 'friend') Pt().leave('you sent them home', true); });
+      all('[data-onsendhome]', (b) => { const f = Pt().friends().find((x) => x.terms.tag === b.dataset.onsendhome); if (f) Pt().sendHome(f, 'you sent them home'); else act('DELETE', '/api/emberfall/borrow/' + slug(b.dataset.onsendhome), ''); });
       all('[data-oncall]', (b) => act('DELETE', '/api/emberfall/lend/' + slug(b.dataset.oncall), 'Your hero is heading home from ' + b.dataset.oncall + '.'));
       all('[data-onmore]', (b) => {
         const tag = b.dataset.onmore;

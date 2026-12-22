@@ -639,10 +639,12 @@ function whoOf(spec) {
 // list: [{ key, spec, down }] (a companion first, then escorts); behind the hero, one after another
 function setAllies(list) {
   const keep = ALLIES.splice(0);
+  // up to 4 fighters and 2 escorts: closer together when there are many, so all stay in view
+  const n = (list || []).length, gap = n > 3 ? Math.max(9, Math.floor(54 / (n - 1))) : 20;
   (list || []).forEach((it, i) => {
     const old = keep.find((a) => a.key === it.key), key = JSON.stringify(it.spec);
     const a = old && old.specKey === key ? old : { key: it.key, specKey: key, look: buildLook(it.spec), who: whoOf(it.spec), t: Math.random() * 3, hurt: 0, act: null, last: null };
-    a.key = it.key; a.x = HERO_X - 24 - i * 20; a.down = !!it.down;
+    a.key = it.key; a.x = HERO_X - 24 - i * gap; a.down = !!it.down;
     ALLIES.push(a);
   });
 }

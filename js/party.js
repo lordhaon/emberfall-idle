@@ -1,5 +1,5 @@
-// Emberfall Idle — the party (offline): one NPC companion beside the hero, escorts who travel with you,
-// and the Wayfarers' Guild with a hall in every town.
+// Emberfall Idle — the party: one NPC companion beside the hero, up to 3 friends' heroes borrowed through the
+// Online tab (a party of 5), escorts who travel with you, and the Wayfarers' Guild with a hall in every town.
 // A companion is a full 5e character of the hero's level: class, race, gear, a bag, HP, rests. They join on their own terms
 // (the thrill, liking you, a cut, a wage, first pick of loot, or a goal); broken terms earn a strike, and each strike rolls
 // how they take it (worse each time): grumble, refuse to fight, or leave. Three strikes and they go.
@@ -7,7 +7,7 @@
 // window.EFParty(api, Wd) returns the helpers game.js uses.
 (function (root) {
   'use strict';
-  const BAG_SLOTS = 40, STACK = 20, MAX_ESCORTS = 2;
+  const BAG_SLOTS = 40, STACK = 20, MAX_ESCORTS = 2, MAX_FRIENDS = 3;
   const NAMES = ['Aldric', 'Brenna', 'Cato', 'Dara', 'Emrys', 'Fira', 'Gideon', 'Hela', 'Ivar', 'Jessa', 'Korin', 'Liesl', 'Marek', 'Nadia', 'Osric', 'Petra', 'Quill', 'Rowan', 'Sabe', 'Tamsin', 'Ulric', 'Vesna', 'Wynn', 'Yara'];
   const ROLE_CLASS = { barkeep: ['fighter'], trader: ['rogue'], gossip: ['wizard'], gambler: ['rogue'], brawler: ['barbarian', 'fighter'] };
   const WAGE = [25, 100, 400, 1500];          // a day, by area (plus 15 a level)
@@ -39,10 +39,17 @@
     function ensure() {
       const s = S();
       if (!s.party) s.party = { comp: null, escorts: [], day: today(), thrillDay: '', asked: {}, met: {} };
+      if (!s.party.friends) s.party.friends = [];
+      // 0.1.15 kept a borrowed friend in the companion slot: move it to the friends' slots
+      if (s.party.comp && s.party.comp.src === 'friend') { s.party.comp.terms.pct = 5; s.party.friends.push(s.party.comp); s.party.comp = null; }
       if (!s.guild) s.guild = { joined: false, pts: 0, board: null, parts: {} };
       return s.party;
     }
-    const comp = () => ensure().comp;
+    const comp = () => ensure().comp;               // the NPC companion
+    const friends = () => ensure().friends;         // friends' heroes, up to 3
+    const members = () => { const p = ensure(); return (p.comp ? [p.comp] : []).concat(p.friends); };
+    const memberById = (id) => members().find((c) => c.id === id) || null;
+    const fkey = (c) => (c.src === 'friend' ? c.id : 'comp');   // the fight and scene key
     const area = () => { const s = S(); return s.travel.at != null ? s.travel.at : Wd.area ? Wd.area() : 0; };
 
     // ---------- a companion ----------
@@ -109,29 +116,32 @@
     // a friend's hero, borrowed through the Online tab: their build and gear at your level (statsOf uses your level)
     function joinFriend(hero, borrow, pct) {
       const p = ensure();
-      if (p.comp && p.comp.src === 'friend') leave('', true, true);
-      if (p.comp) return false;
+      const same = p.friends.find((f) => f.terms.tag === borrow.tag);
+      if (same) sendHome(same, '', true);
+      if (p.friends.length >= MAX_FRIENDS) return false;
       const equip = {};
       for (const pos in hero.equip) equip[pos] = Object.assign({}, hero.equip[pos], { lent: true });
       const c = { id: 'f:' + borrow.id, bid: borrow.id, name: hero.name, cls: hero.cls, race: hero.race, sub: hero.sub, scores: Object.assign({}, hero.scores), equip, bag: [],
         res: { hp: 1, potions: { healing: 2 }, fightsSinceRest: 0 }, src: 'friend', from: null, rel: 50,
-        terms: { kind: 'friend', pct: pct || 10, tag: borrow.tag }, strikes: 0, refuse: false, owed: 0, purse: 0, joined: today(), kept: today() };
+        terms: { kind: 'friend', pct: pct || 5, tag: borrow.tag }, strikes: 0, refuse: false, owed: 0, purse: 0, joined: today(), kept: today() };
       if (!R.CLASSES[c.cls] || !R.RACES[c.race]) return false;
       C.longRest(c.res, statsOf(c));
-      c.joined = today(); c.kept = today(); p.comp = c;
+      p.friends.push(c);
       say(c.name + ' (' + borrow.tag + ') joins your party.', 'g'); sfx('quest');
       api.partyChanged(); api.save();
       return true;
     }
-    function leave(why, keepRel, quiet) {
+    // a friend's hero goes home (you sent them, or their owner called them)
+    function sendHome(c, why, quiet, byServer) {
+      const p = ensure(), i = p.friends.indexOf(c); if (i < 0) return;
+      p.friends.splice(i, 1);
+      if (api.onFriendGone) api.onFriendGone(c, !!byServer);
+      if (!quiet) { say(c.name + ' (' + c.terms.tag + ') heads home' + (why ? ': ' + why : '') + '.', 'n'); api.toast('👋 ' + esc(c.name) + ' went home'); }
+      api.partyChanged(); api.save();
+    }
+    function leave(why, keepRel) {
       const p = ensure(), c = p.comp; if (!c) return;
       p.comp = null;
-      if (c.src === 'friend') {
-        if (api.onFriendGone) api.onFriendGone(c);
-        if (!quiet) { say(c.name + ' (' + c.terms.tag + ') heads home' + (why ? ': ' + why : '') + '.', 'n'); api.toast('👋 ' + esc(c.name) + ' went home'); }
-        api.partyChanged(); api.save();
-        return;
-      }
       if (!keepRel && c.from) api.tavernRel(c.from, -10);
       say(c.name + ' leaves the party' + (why ? ': ' + why : '') + '. They take their gear with them.', 'r');
       api.toast('👋 ' + esc(c.name) + ' left the party'); sfx('deny');
@@ -185,10 +195,12 @@
     }
     // the gold you earn: a companion on a cut takes theirs first
     function takeCut(n) {
-      const c = comp(); if (!c || (c.terms.kind !== 'cut' && c.terms.kind !== 'friend') || n <= 0) return n;
-      const cut = Math.floor(n * c.terms.pct / 100 * (c.terms.kind === 'cut' && guildRank() >= 4 ? 0.75 : 1));
-      c.purse = (c.purse || 0) + cut;
-      return n - cut;
+      if (n <= 0) return n;
+      let left = n;
+      const c = comp();
+      if (c && c.terms.kind === 'cut') { const cut = Math.floor(n * c.terms.pct / 100 * (guildRank() >= 4 ? 0.75 : 1)); c.purse = (c.purse || 0) + cut; left -= cut; }
+      for (const f of friends()) { const cut = Math.floor(n * f.terms.pct / 100); f.purse = (f.purse || 0) + cut; left -= cut; }
+      return left;
     }
     // a gear drop: one on 'first pick' takes it if it suits them better than what they wear
     function firstPick(it) {
@@ -249,9 +261,9 @@
       const lost = p.escorts.filter((e) => e.hp <= 0);
       for (const e of lost) if (!sim) say(e.name + ' is too badly hurt to go on and turns back. The escort failed.', 'r');
       if (lost.length) { p.escorts = p.escorts.filter((e) => e.hp > 0); api.partyChanged(); }
-      const c = p.comp;
-      if (c && c.res.hp <= 0) { c.res.hp = 1; return true; }   // fallen: the party must rest
-      return false;
+      let fell = false;
+      for (const c of members()) if (c.res.hp <= 0) { c.res.hp = 1; fell = true; }   // fallen: the party must rest
+      return fell;
     }
 
     // ---------- fights ----------
@@ -259,6 +271,7 @@
     function allies() {
       const p = ensure(), out = [], c = p.comp;
       if (c && !c.refuse && c.res.hp > 0) out.push({ key: 'comp', name: c.name, s: statsOf(c), res: c.res, weight: 1 });
+      for (const f of p.friends) if (f.res.hp > 0) out.push({ key: f.id, name: f.name, s: statsOf(f), res: f.res, weight: 1 });
       for (const e of p.escorts) {
         if (e.hp <= 0) continue;
         const res = { get hp() { return e.hp; }, set hp(v) { e.hp = v; }, potions: {}, tempHp: 0 };
@@ -269,8 +282,8 @@
     }
     // rests: the companion rests with you; escorts heal too
     function rest(kind) {
-      const p = ensure(), c = p.comp;
-      if (c) { const st = statsOf(c); if (kind === 'long') C.longRest(c.res, st); else C.shortRest(c.res, st); if (c.res.hp < 1) c.res.hp = 1; }
+      const p = ensure();
+      for (const c of members()) { const st = statsOf(c); if (kind === 'long') C.longRest(c.res, st); else C.shortRest(c.res, st); if (c.res.hp < 1) c.res.hp = 1; }
       if (kind === 'long') for (const e of p.escorts) e.hp = e.maxHp;
       else for (const e of p.escorts) e.hp = Math.min(e.maxHp, e.hp + Math.ceil(e.maxHp / 2));
     }
@@ -278,6 +291,7 @@
     function sceneList() {
       const p = ensure(), out = [], c = p.comp;
       if (c) out.push({ key: 'comp', spec: lookOf(c), down: c.res.hp <= 0 });
+      for (const f of p.friends) out.push({ key: f.id, spec: lookOf(f), down: f.res.hp <= 0 });
       for (const e of p.escorts) out.push({ key: e.id, spec: { race: 'human', sub: R.firstSub('human'), cls: 'rogue', gear: {} }, down: e.hp <= 0 });
       return out;
     }
@@ -435,10 +449,15 @@
       const s = S(), p = ensure(), c = p.comp;
       let h = '<h3>Party</h3>';
       h += '<div class="quest"><div class="qr"><span><b>' + esc(s.name) + '</b> <span class="muted">you · level ' + s.level + '</span></span><span class="muted">❤ ' + s.res.hp + '</span></div></div>';
+      const memberCard = (c, extra) => {
+        const st = statsOf(c), mx = C.maxHp(st, c.res);
+        return '<div class="quest' + (c.src === 'friend' ? '' : ' bonus') + '"><div class="qr"><span><b>' + esc(c.name) + '</b> <span class="muted">' + esc(R.raceLabel(c.race, c.sub) + ' ' + R.CLASSES[c.cls].name) + ' · level ' + s.level + '</span></span><span class="muted">AC ' + st.ac + '</span></div>' +
+          '<div class="bar hpb' + (c.src === 'friend' ? ' ally' : '') + '"><i style="width:' + Math.round(c.res.hp / Math.max(1, mx) * 100) + '%"></i><span>❤ ' + c.res.hp + ' / ' + mx + '</span></div>' + extra + '</div>';
+      };
       if (c) {
         const st = statsOf(c), mx = C.maxHp(st, c.res);
         h += '<div class="quest bonus"><div class="qr"><span><b>' + esc(c.name) + '</b> <span class="muted">' + esc(R.raceLabel(c.race, c.sub) + ' ' + R.CLASSES[c.cls].name) + ' · level ' + s.level + '</span></span><span class="muted">AC ' + st.ac + '</span></div>';
-        h += '<div class="bar hpb"><i style="width:' + Math.round(c.res.hp / Math.max(1, mx) * 100) + '%"></i><span>❤ ' + c.res.hp + ' / ' + mx + '</span></div>';
+        h += '<div class="bar hpb ally"><i style="width:' + Math.round(c.res.hp / Math.max(1, mx) * 100) + '%"></i><span>❤ ' + c.res.hp + ' / ' + mx + '</span></div>';
         h += '<div class="qd">' + esc(termsText(c)) + (c.purse ? ' <span class="muted">(earned so far: ' + fmt(c.purse) + 'g)</span>' : '') + '</div>';
         if (c.src === 'friend') {
           h += '<div class="npcacts"><button class="btn small" data-pmanage>See their gear<small>switch the Hero tab to them</small></button><button class="btn small" data-pleave>Send home</button></div></div>';
@@ -453,6 +472,10 @@
       } else {
         h += '<div class="quest"><b>No companion</b><div class="qd muted">One companion can join you. NPCs ask: tavern friends after a good talk, adventurers you meet on the road, people you rescue. Or hire one at a guild hall, or borrow a friend\'s hero from the Online tab.</div></div>';
       }
+      h += '<h4>Friends\' heroes (' + p.friends.length + ' / ' + MAX_FRIENDS + ')</h4>';
+      if (!p.friends.length) h += '<p class="muted">Borrow up to ' + MAX_FRIENDS + ' friends\' heroes from the Online tab (Friends). They fight at your level with their own gear; each owner gets 5% of the gold you earn together.</p>';
+      h += p.friends.map((f) => memberCard(f, '<div class="qd">' + esc(termsText(f)) + (f.purse ? ' <span class="muted">(earned so far: ' + fmt(f.purse) + 'g)</span>' : '') + '</div>' +
+        '<div class="npcacts"><button class="btn small" data-pmanage="' + esc(f.id) + '">See their gear</button><button class="btn small" data-phome="' + esc(f.id) + '">Send home</button></div>')).join('');
       if (p.escorts.length) {
         h += '<h4>Escorting (doesn\'t use the party slot)</h4>' + p.escorts.map((e) => '<div class="row"><span>🧳 ' + esc(e.name) + ' → ' + esc(tname(e.to)) + '<br><span class="muted">❤ ' + e.hp + ' / ' + e.maxHp + ' · ' + fmt(e.reward) + 'g on arrival</span></span><button class="btn small" data-pdrop="' + esc(e.id) + '">Leave them</button></div>').join('');
       }
@@ -462,7 +485,8 @@
     }
     function bindPanel(el) {
       const s = S(), p = ensure(), c = p.comp;
-      const m = el.querySelector('[data-pmanage]'); if (m) m.onclick = () => api.manage('comp');
+      el.querySelectorAll('[data-pmanage]').forEach((b) => b.onclick = () => api.manage(b.dataset.pmanage || 'comp'));
+      el.querySelectorAll('[data-phome]').forEach((b) => b.onclick = () => { const f = memberById(b.dataset.phome); if (f) sendHome(f, 'you sent them home'); });
       const g = el.querySelector('[data-pgift]'); if (g) g.onclick = () => { const cost = [60, 250, 1000, 4000][area()]; if (s.gold < cost || !c) return; s.gold -= cost; c.rel = Math.min(100, c.rel + 5); say('You give ' + c.name + ' a gift. They are touched (+5).', 'g'); sfx('coin'); api.dirty(); api.save(); };
       const pay = el.querySelector('[data-ppay]'); if (pay) pay.onclick = () => { if (!c || s.gold < c.owed) return; s.gold -= c.owed; say('You pay ' + c.name + ' the ' + fmt(c.owed) + ' gold you owed.', 'g'); c.owed = 0; c.refuse = false; sfx('coin'); api.dirty(); api.save(); };
       const lv = el.querySelector('[data-pleave]'); if (lv && c && c.src === 'friend') lv.onclick = () => leave('you sent them home', true);
@@ -470,7 +494,7 @@
       el.querySelectorAll('[data-pdrop]').forEach((b) => b.onclick = () => { p.escorts = p.escorts.filter((e) => e.id !== b.dataset.pdrop); say('You leave the traveller to find their own way.', 'm'); api.partyChanged(); api.save(); });
     }
 
-    return { ensure, comp, statsOf, lookOf, label, termsText, offer, join, joinFriend, leave, strike, daily, takeCut, firstPick, onWin, rescued,
+    return { ensure, comp, friends, members, memberById, fkey, MAX_FRIENDS, statsOf, lookOf, label, termsText, offer, join, joinFriend, sendHome, leave, strike, daily, takeCut, firstPick, onWin, rescued,
       allies, rest, afterFight, sceneList, onTown, tavernAsk, roadStep, escortOffer, hallHtml, bindHall, onQuestClaimed, xpMult, partsStacks,
       panelHtml, bindPanel, bagUsed, BAG_SLOTS, guildRank, GUILD };
   };

@@ -147,3 +147,12 @@ Each step can be released and tested before the next one starts.
 7. **World bosses:** is weekly per zone, and once per game day per player, right? What should the top reward be?
 8. **Co-op:** is borrowing a friend's hero (offline) enough for now, or do you want live co-op fights?
 9. **Who moderates:** you, through an admin page on the website? Or should I add a "moderator" role you can give to people?
+
+### As built: party of 5 (after 0.1.15)
+- Party: you, one NPC companion (tavern, road, guild hire) and up to 3 borrowed friends' heroes (`party.friends`).
+  A 0.1.15 save with a friend's hero in the companion slot moves it to a friend slot (at 5%).
+- Each friend's owner gets 5% of the gold you earn with their hero (15% with all 3); the server pays each borrow on its own.
+- Monsters grow with the party (companion and friends, not escorts): +100% HP and +50% damage per member beside you
+  (`PARTY_HP`, `PARTY_DMG` in game.js). A full party meets 5x HP and 3x damage. These numbers are mine; change them freely.
+- Under the scene: the top bar is the whole party's HP added up, then one bar per member (you red, the others green).
+- The party room is now per friend: `party/<tag>` works from either side while one of you has the other's hero.
