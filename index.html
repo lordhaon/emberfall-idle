@@ -206,21 +206,22 @@
   /* wide screens (the website on a computer): the scene as a big game window, the tabs in a sidebar on the right.
      game.js adds .wide to #app when the window is at least 1000 x 560; phones never get it */
   #app.wide { max-width: 1600px; display: grid; grid-template-columns: minmax(0, 1fr) 400px;
-    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
-    grid-template-areas: "top top" "scene tabs" "scene panel" "hero panel" "boss panel"; }
+    grid-template-rows: auto auto auto auto auto minmax(0, 1fr);
+    grid-template-areas: "top top" "scene tabs" "scene panel" "hero panel" "boss panel" ". panel"; }
   #app.wide #top { grid-area: top; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
   #app.wide #top .zone { max-width: none; }
-  #app.wide #sceneWrap { grid-column: 1; grid-row: 2 / 4; min-height: 0; margin: 8px 8px 0; }
-  #app.wide #scene { aspect-ratio: auto; width: 100%; height: 100%; object-fit: contain; }
+  /* the game window keeps the scene's own shape (stretching it would streak the sky's falling ash and leaves) */
+  #app.wide #sceneWrap { grid-column: 1; grid-row: 2 / 4; margin: 8px 8px 0; }
+  #app.wide #scene { width: 100%; max-height: calc(100dvh - 150px); object-fit: contain; }
   #app.wide #herobar { grid-area: hero; padding: 8px 10px 2px; }
   #app.wide #idleui { display: contents; }
   #app.wide #bossbtn { grid-area: boss; margin: 6px 8px 8px; padding: 9px; font-size: 14px; }
-  #app.wide #panel { grid-column: 2; grid-row: 3 / 6; margin: 0 8px 8px 0; }
+  #app.wide #panel { grid-column: 2; grid-row: 3 / 7; margin: 0 8px 8px 0; }
   #app.wide #tabs { grid-area: tabs; border-top: none; padding: 8px 8px 6px 0; }
   #app.wide #tabs button { flex-direction: row; justify-content: center; gap: 6px; padding: 6px 2px; }
   #app.wide #tabs button b { font-size: 16px; line-height: 20px; }
   #app.wide #tabs button small { font-size: 12px; }
-  #app.wide #bossui { grid-column: 2; grid-row: 2 / 6; margin: 8px 8px 8px 0; }
+  #app.wide #bossui { grid-column: 2; grid-row: 2 / 7; margin: 8px 8px 8px 0; }
   #app.wide #create { padding-inline: max(14px, calc(50% - 280px)); }
   #app.wide #toasts { right: 400px; }
   select { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px; font: inherit; }

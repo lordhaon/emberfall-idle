@@ -566,8 +566,8 @@ function size() {
   if (!cv) return;
   const w = cv.clientWidth * (window.devicePixelRatio || 1);
   K = Math.max(1, Math.floor(w / LW));
-  // a taller box (the panel is hidden, or a wide screen's game window): keep the scene's scale and stretch the top sky row up to fill it
-  const tall = cv.closest('.collapsed, .wide');
+  // a taller box (the panel is hidden): keep the scene's scale and stretch the top sky row up to fill it
+  const tall = cv.closest('.collapsed');
   EXTRA = tall ? Math.max(0, Math.floor(cv.clientHeight * LW / cv.clientWidth) - LH) : 0;
   cv.width = LW * K; cv.height = (LH + EXTRA) * K;
 }
