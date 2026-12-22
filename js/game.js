@@ -897,6 +897,7 @@
     const eq = Object.assign({}, v.equip); eq[pos || defaultPos(it, v)] = it;
     return v.isHero ? R.heroStats({ cls: v.cls, race: v.race, sub: v.sub, level: S.level, scores: v.scores, equip: eq }) : Pt.statsOf(v.c, eq);
   }
+  const slotLabel = (it, pos) => it.slot === 'weapon' ? R.POS_NAMES[pos] : R.POS_NAMES[pos] + ' ' + pos.slice(-1);
   // ---------- the gear card's comparison (the user's picks 2026-12-22) ----------
   // one table of bonuses: what is worn there now, this item, the change; then any ability score the swap changes
   // (with its modifier); then the numbers that come out of it
@@ -904,9 +905,9 @@
   const bonusVal = (k, v) => v ? '+' + v + (k === 'fire' ? 'd6' : k === 'gold' || k === 'xp' ? '%' : '') : '–';
   const goodBad = (d) => 'color:' + (d > 0 ? 'var(--good)' : d < 0 ? 'var(--bad)' : 'var(--text)');
   const signed = (d) => (d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d);
-  function swapHtml(it, v) {
+  function swapHtml(it, v, pick) {
     v = v || V();
-    const pos = defaultPos(it, v), worn = v.equip[pos], now = v.stats, then = withItem(it, pos, v);
+    const pos = pick || defaultPos(it, v), worn = v.equip[pos], now = v.stats, then = withItem(it, pos, v);
     const wp = (worn && worn.props) || {}, np = it.props || {};
     let h = '<p class="muted">' + (worn ? 'In place of ' + rarSpan(worn) + (baseText(worn) ? ': ' + esc(baseText(worn)) : '') : 'Nothing worn there now') + '</p>';
     const rows = BONUS_ROWS.filter(([k]) => wp[k] || np[k]);
@@ -1067,19 +1068,29 @@
   function memberBar() {
     const ms = Pt.members(); if (!ms.length) { viewId = 'hero'; return ''; }
     if (!viewed()) viewId = 'hero';
-    return '<div class="subtabs members"><button data-view="hero"' + (viewId === 'hero' ? ' class="on"' : '') + '>🛡 ' + esc(S.name) + '</button>' +
-      ms.map((c) => { const id = c.src === 'friend' ? c.id : 'comp'; return '<button data-view="' + esc(id) + '"' + (viewId === id ? ' class="on"' : '') + '>' + (c.src === 'friend' ? '🤝 ' : '⚔ ') + esc(c.name) + '</button>'; }).join('') + '</div>';
+    return '<div class="subtabs members"><button class="mstep" data-mstep="-1" aria-label="Previous member">◀</button><button data-view="hero"' + (viewId === 'hero' ? ' class="on"' : '') + '>🛡 ' + esc(S.name) + '</button>' +
+      ms.map((c) => { const id = c.src === 'friend' ? c.id : 'comp'; return '<button data-view="' + esc(id) + '"' + (viewId === id ? ' class="on"' : '') + '>' + (c.src === 'friend' ? '🤝 ' : '⚔ ') + esc(c.name) + '</button>'; }).join('') + '<button class="mstep" data-mstep="1" aria-label="Next member">▶</button></div>';
+  }
+  // step to the previous or next party member, keeping the Hero/Gear/Bag page (the user's pick 2026-12-22: arrows and swipe)
+  function stepMember(d) {
+    const ids = ['hero'].concat(Pt.members().map((c) => c.src === 'friend' ? c.id : 'comp'));
+    if (ids.length < 2) return;
+    viewId = ids[(ids.indexOf(viewId) + d + ids.length) % ids.length]; renderPanel();
   }
   // owner: whose bag it is in (default the member the tab shows)
-  function itemModal(it, from, idx, owner) {
+  // pick: which of its slots to compare with and equip to (two rings, two earrings, main/off-hand/ranged)
+  function itemModal(it, from, idx, owner, pick) {
     owner = owner || V();
-    const eq = V().equip[from === 'bag' ? defaultPos(it) : posOf(it)];
+    const ps0 = R.posFor(it); if (ps0.indexOf(pick) < 0) pick = defaultPos(it);
+    const eq = V().equip[from === 'bag' ? pick : posOf(it)];
     let h = '<h3 style="color:' + R.RARITIES[it.rarity].color + '">' + esc(it.name) + '</h3><p class="muted">' + R.RARITIES[it.rarity].name + ' ' + R.SLOT_NAMES[it.slot] + ' · sells for ' + it.value + 'g</p><p>' + propsText(it) + '</p>';
     if (from === 'bag') {
       const why = R.canUse(V().cls, it);
       if (why) h += '<p style="color:var(--bad)">' + esc(why) + '.</p>';
       else {
-        h += swapHtml(it);
+        // a switch between the slots it fits, each with what is worn there (the user's pick 2026-12-22)
+        if (ps0.length > 1) h += '<div class="subtabs slotpick">' + ps0.map((pos) => { const w = V().equip[pos]; return '<button data-cmppos="' + pos + '"' + (pos === pick ? ' class="on"' : '') + '>' + slotLabel(it, pos) + '<br><span class="muted">' + (w ? esc(w.name) : 'empty') + '</span></button>'; }).join('') + '</div>';
+        h += swapHtml(it, null, pick);
         if (it.slot === 'weapon') {
           if (!R.weaponProficient(V().cls, it.base) && V().cls !== 'wizard') h += '<p style="color:var(--bad)">Not proficient: no proficiency bonus to hit.</p>';
           if (R.WEAPONS[it.base] && R.wHas(R.WEAPONS[it.base], '2') && V().equip.offhand && !R.isRanged(it.base)) h += '<p class="muted">Two-handed: your ' + (V().equip.offhand.slot === 'weapon' ? 'off-hand weapon' : 'shield') + ' won\'t count while you use it.</p>';
@@ -1093,7 +1104,7 @@
       if (o) h += '<h3>' + (o.isHero ? 'You' : esc(o.name)) + '</h3>' + swapLine(it, o).replace('<span>' + esc(o.name) + '</span>', '<span class="muted">If ' + (o.isHero ? 'you wear' : 'they wear') + ' it</span>');
       if (it.claimed && !owner.isHero && (V().isHero || o)) h += '<p style="color:var(--bad)">' + esc(owner.name) + ' claimed this (first pick): putting it on you counts as a strike.</p>';
       if (!same(owner, V())) h += '<p class="muted">In ' + (owner.isHero ? 'your' : esc(owner.name) + '\'s') + ' bag.</p>';
-      if (isFriend(V()) && !why) { const cur = V().equip[defaultPos(it)]; h += '<p class="muted">Lent to ' + esc(V().name) + ': it stays yours and comes back to your bag when they go home. It is held back like their own gear at this level.' + (cur && cur.lent ? ' Their ' + esc(cur.name) + ' is set aside until you take yours back.' : '') + '</p>'; }
+      if (isFriend(V()) && !why) { const cur = V().equip[pick]; h += '<p class="muted">Lent to ' + esc(V().name) + ': it stays yours and comes back to your bag when they go home. It is held back like their own gear at this level.' + (cur && cur.lent ? ' Their ' + esc(cur.name) + ' is set aside until you take yours back.' : '') + '</p>'; }
       const ps = R.posFor(it), btns = [
         { text: 'Sell +' + it.value + 'g', fn: () => { if (!owner.isHero && it.claimed) Pt.strike('you sold gear they claimed'); owner.bag.splice(idx, 1); S.gold += it.value; dirty = true; } },
         ...(same(owner, V()) ? giveBtn(it, idx) : []),
@@ -1101,10 +1112,9 @@
       ];
       const who = (v) => o ? (v.isHero ? 'you' : v.name) : '';
       if (ps.length === 1) btns.push({ text: inFight() ? 'Locked (fight)' : 'Equip' + (o ? ' on ' + who(V()) : ''), primary: true, disabled: !!why || inFight(), fn: () => equipOn(V(), owner, idx) });
-      else for (const pos of ps) {
-        const offWhy = pos === 'offhand' ? R.offhandWhy(V().equip.weapon, it) : '';
-        const label = it.slot === 'weapon' ? R.POS_NAMES[pos] : R.POS_NAMES[pos] + ' ' + pos.slice(-1) + (V().equip[pos] ? '' : ' (empty)');
-        btns.push({ text: inFight() ? 'Locked (fight)' : (o ? who(V()) + ': ' : 'Equip: ') + label, primary: pos === defaultPos(it), disabled: !!why || !!offWhy || inFight(), fn: () => equipOn(V(), owner, idx, pos) });
+      else {
+        const offWhy = pick === 'offhand' ? R.offhandWhy(V().equip.weapon, it) : '';
+        btns.push({ text: inFight() ? 'Locked (fight)' : (o ? who(V()) + ': ' : 'Equip: ') + slotLabel(it, pick), primary: true, disabled: !!why || !!offWhy || inFight(), fn: () => equipOn(V(), owner, idx, pick) });
       }
       // the other one: one button, to the place it would go first
       if (o && !R.canUse(o.cls, it)) {
@@ -1113,6 +1123,7 @@
       }
       if (ps.indexOf('offhand') >= 0) { const ow = R.offhandWhy(V().equip.weapon, it); if (ow) h += '<p class="muted">Off-hand: ' + esc(ow) + '.</p>'; }
       modal(h, btns);
+      $('modalBox').querySelectorAll('[data-cmppos]').forEach((b) => b.onclick = () => itemModal(it, from, idx, owner, b.dataset.cmppos));
     } else {
       const fc = viewed(), lentPos = it.temp ? posOf(it) : null;
       if (it.temp) h += '<p class="muted">Your gear, lent to ' + esc(fc.name) + '.' + (fc.aside && fc.aside[lentPos] ? ' Their ' + esc(fc.aside[lentPos].name) + ' goes back on when you take it.' : '') + ' It comes back to your bag when they go home.</p>';
@@ -1251,6 +1262,17 @@
     p.querySelectorAll('[data-bag]').forEach((c) => c.onclick = () => { const i = +c.dataset.bag; itemModal(V().bag[i], 'bag', i); });
     p.querySelectorAll('[data-obag]').forEach((c) => c.onclick = () => { const o = partner(), i = +c.dataset.obag; if (o) itemModal(o.bag[i], 'bag', i, o); });
     p.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => { viewId = b.dataset.view; renderPanel(); });
+    p.querySelectorAll('[data-mstep]').forEach((b) => b.onclick = () => stepMember(+b.dataset.mstep));
+    if (!p.dataset.swipe) {
+      p.dataset.swipe = '1';
+      let sx = 0, sy = 0, st = 0;
+      p.addEventListener('touchstart', (e) => { const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now(); }, { passive: true });
+      p.addEventListener('touchend', (e) => {
+        const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+        if (tab !== 'hero' || !p.querySelector('.members') || Date.now() - st > 600 || Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
+        stepMember(dx < 0 ? 1 : -1);
+      }, { passive: true });
+    }
     const rp = p.querySelector('[data-reapply]'); if (rp) rp.onclick = () => { const c = viewed(); if (c) reapply(c); };
     p.querySelectorAll('[data-givepot],[data-takepot],[data-vgivepot]').forEach((b) => b.onclick = () => {
       const c = b.dataset.givepot ? Pt.comp() : viewed(); if (!c) return;
