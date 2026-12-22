@@ -9,3 +9,7 @@ android/.gradle/
 android/www-assets/
 android/local.properties
 android/*.apk
+# third-party skill (pixel-art-studio, MIT) installed locally, not part of the game
+.claude/skills/
+__pycache__/
+pixel-art/**/*.rgba
