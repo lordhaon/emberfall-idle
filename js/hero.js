@@ -410,6 +410,18 @@ const WEAPONS = {
   } },
   javelin: { draw(T) { handle(T, -14, 22, ST.wood, ST.woodD, 0.45); blade(T, 22, 7, 1.4); } },
   claws: { draw(T) { for (const q0 of [-2.4, 0, 2.4]) for (let i = 2; i <= 8; i += 0.4) { const u = (i - 2) / 6; T(i, q0 + u * u * 1.8, u > 0.55 ? ST.hi : ST.a); } } },
+  // gathering tools (the hero works a node with these on a gathering trip; scene.js)
+  pickaxe: { two: -5, draw(T) {
+    handle(T, -7, 12, ST.wood, ST.woodD, 0.6);
+    for (let k = -7; k <= 7; k += 0.4) { const i = 12.5 - k * k * 0.07, tip = Math.abs(k) > 5.6; T(i, k, tip ? ST.hi : ST.b); T(i + 0.8, k * 0.95, tip ? ST.a : ST.d); }
+  } },
+  woodaxe: { two: -5, draw(T) { handle(T, -7, 14, ST.wood, ST.woodD, 0.6); axeHead(T, 9.5, 14.5, 5.5); } },
+  sickle: { draw(T) {
+    handle(T, -2.6, 3, ST.grip, ST.gripD, 0.7);
+    for (let a = 0; a <= 2.7; a += 0.08) { const i = 3 + 5.5 * Math.sin(a), k = -(5.5 - 5.5 * Math.cos(a)); T(i, k, ST.a); T(i - 0.4 * Math.sin(a), k + 0.6, ST.d); }
+  } },
+  skinknife: { draw(T) { handle(T, -2.4, 1.6, ST.grip, ST.gripD); blade(T, 2, 6, 1.4, 1.2); } },
+  rod: { draw(T) { handle(T, -5, 30, ST.wood, ST.woodD, 0.4); for (let k = 0.8; k <= 2; k += 0.4) T(-1.5, k, ST.d); } },
   // a shield on the far arm: an upright oval facing us, held at the fist (axis up, side across)
   shield: { across: true, draw(T, q) {
     const wood = q.shieldWood, em = q.emblem;

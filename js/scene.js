@@ -25,6 +25,7 @@ import * as dmgNum from './mbfx/ui/damage-number.js';
 import * as critNum from './mbfx/ui/crit-number.js';
 import { createSprite } from './mbfx/sprite.js';
 import { CRITTERS as SPRITES } from './critters.js';
+import { NODES } from './gather-art.js';
 import * as swingTrail from './mbfx/melee/swing-trail.js';
 import * as groundSlam from './mbfx/monster/ground-slam.js';
 import * as sporeBurst from './mbfx/monster/spore-burst.js';
@@ -487,7 +488,7 @@ function update(dt) {
   if (hitStop > 0) { hitStop -= dt; dt *= 0.15; }
   H.t += dt; M.t += dt;
   for (let i = timers.length - 1; i >= 0; i--) { timers[i].t -= dt; if (timers[i].t <= 0) { const fn = timers[i].fn; timers.splice(i, 1); fn(); } }
-  if (phase === 'walk') scroll += dt * 34;
+  if (phase === 'walk' && !G.node) scroll += dt * 34;   // the road stops while the hero works a node
   if (H.hurt > 0) H.hurt -= dt;
   if (M.hurt > 0) M.hurt -= dt;
   if (M.fade > 0) M.fade += dt * 1.6;
@@ -531,6 +532,7 @@ function heroPose(dt) {
       return { p: { ...restPose(who, H.t), bx: 6 + up * 2, by: -24 - up * 8, armsFront: true, hy: -up }, off: 0 };
     }
   }
+  if (G.node) return { p: workPose(G.node.kind, G.node.tool, G.node.t), off: 0 };
   if (phase === 'walk') return { p: walkPose(who, H.t), off: 0 };
   if (H.hurt > 0) return { p: { ...restPose(who, H.t), lean: -3, crouch: 4, hx: 1 }, off: -3 };
   return { p: restPose(who, H.t), off: 0 };
@@ -550,9 +552,88 @@ function stepLunge(dt) {
   if (a.t >= a.dur) { M.act = null; M.lunge = 0; }
 }
 
+// ---------- gathering (DESIGN-CRAFTING.md step 7): the hero stops at a node and works it; a find floats up ----------
+const GATHER = {   // per kind: the node, the tool in hand, where the node's left edge sits from the hero
+  mining: { node: 'ore', tool: 'pickaxe', dx: 12 }, wood: { node: 'tree', tool: 'woodaxe', dx: 4 },
+  skinning: { node: 'deer', tool: 'skinknife', dx: 12 }, herbs: { node: 'herbs', tool: 'sickle', dx: 12 },
+  fishing: { node: 'pool', tool: 'rod', dx: 18 },
+};
+const G = { node: null };   // { kind, art, x, t, dur, find: { key, n }, popped }
+const hexInt = (h) => { const v = parseInt(h.slice(1), 16); return (0xff000000 | ((v & 255) << 16) | (v & 0xff00) | (v >>> 16)) >>> 0; };
+const NODE_PX = new Map();
+function nodePixels(kind, z) {   // the node's pixels as [x, y, colour], bottom row on the ground
+  const key = kind + z;
+  if (NODE_PX.has(key)) return NODE_PX.get(key);
+  const a = NODES[kind][Math.max(0, Math.min(3, z))], out = [];
+  a.rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] !== '.' && a.pal[row[x]]) out.push([x, y - a.h + 1, hexInt(a.pal[row[x]])]); });
+  const r = { w: a.w, h: a.h, px: out }; NODE_PX.set(key, r); return r;
+}
+const ICON_PX = new Map();
+function iconPixels(name) {   // a 12x12 icon from js/sprites.js (window.EFS) as [x, y, colour]
+  if (ICON_PX.has(name)) return ICON_PX.get(name);
+  const S = window.EFS; let out = null;
+  if (S && S.DEFS[name]) {
+    const c = S.get(name), d = new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer);
+    out = []; for (let i = 0; i < d.length; i++) if (d[i] >>> 24) out.push([i % c.width, (i / c.width) | 0, d[i]]);
+  }
+  ICON_PX.set(name, out); return out;
+}
+// put pixels into the frame at (x, y) (y: the bottom row), faded by alpha with an ordered dither
+function blit(px, x, y, alpha = 1) {
+  for (const [dx, dy, c] of px) {
+    const X = Math.round(x + dx), Y = Math.round(y + dy);
+    if (X < 0 || Y < 0 || X >= LW || Y >= LH) continue;
+    if (alpha < 1 && BAYER[(Y & 3) * 4 + (X & 3)] / 16 >= alpha) continue;
+    frame.color[Y * LW + X] = c;
+  }
+}
+function line(x0, y0, x1, y1, c) {
+  const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+  for (let i = 0; i <= n; i++) { const X = Math.round(x0 + ((x1 - x0) * i) / n), Y = Math.round(y0 + ((y1 - y0) * i) / n); if (X >= 0 && Y >= 0 && X < LW && Y < LH) frame.color[Y * LW + X] = c; }
+}
+const lerpPose = (a, b, k) => { const o = { ...a }; for (const key in b) o[key] = typeof b[key] === 'number' && typeof a[key] === 'number' ? a[key] + (b[key] - a[key]) * k : b[key]; return o; };
+// how the hero works each node (t: seconds into the work)
+function workPose(kind, tool, t) {
+  if (kind === 'mining' || kind === 'wood') {   // raise slowly, strike fast, a beat on the hit
+    const u = (t % 0.8) / 0.8, k = u < 0.55 ? 1 - u / 0.55 : u < 0.72 ? (u - 0.55) / 0.17 : 1;
+    const up = { ...READY, weapon: tool, two: true, fx: 1, fy: -33, sa: -2.1, lean: -2, crouch: 2 };
+    const down = { ...READY, weapon: tool, two: true, fx: 15, fy: kind === 'wood' ? -18 : -12, sa: kind === 'wood' ? 0.1 : 0.75, lean: 4, crouch: 5 };
+    return lerpPose(up, down, u < 0.55 ? 1 - k : k);
+  }
+  if (kind === 'herbs') return { ...READY, weapon: tool, crouch: 9, lean: 4, fx: 13 + Math.sin(t * 7) * 3, fy: -8, sa: 0.4 + Math.sin(t * 7) * 0.4, bx: 11, by: -10, armsFront: true };
+  if (kind === 'skinning') return { ...READY, weapon: tool, crouch: 10, lean: 5, fx: 15 + Math.sin(t * 9) * 2, fy: -8, sa: 0.9, bx: 13, by: -9, armsFront: true, ffx: 8, fbx: -4 };
+  return { ...READY, weapon: tool, fx: 8, fy: -20, sa: -0.75 + Math.sin(t * 2.5) * 0.06, bx: 5, by: -18, armsFront: true };   // fishing
+}
+function stepGather(dt) {
+  const g = G.node; if (!g) return;
+  g.t += dt;
+  if (g.find && !g.popped && g.t >= g.dur * 0.5) {
+    g.popped = true;
+    const px = iconPixels('m_' + g.find.key), top = heroTop()[1];   // above the hero's head, clear of the node
+    if (px) g.pop = { px, x: H.x - 4, y: top - 2, t: 0 };
+    number('+' + g.find.n, [H.x + 14, top - 6], 'heal');
+  }
+  if (g.pop) g.pop.t += dt;
+  if (g.t >= g.dur) G.node = null;
+}
+function drawGather() {
+  const g = G.node; if (!g) return;
+  const a = g.t < 0.25 ? g.t / 0.25 : g.t > g.dur - 0.35 ? (g.dur - g.t) / 0.35 : 1;
+  blit(g.art.px, g.x, GROUND, a);
+}
+function drawGatherFront() {
+  const g = G.node; if (!g) return;
+  if (g.kind === 'fishing' && H.last && H.last.tip) {   // the line from the rod's tip to a bobber on the pool
+    const tx = H.x + H.last.tip[0], ty = GROUND + H.last.tip[1], bx = g.x + 24, by = GROUND - 4 + Math.round(Math.sin(g.t * 6) * 0.6);
+    line(tx, ty, bx, by, 0xffccdce8); frame.color[by * LW + bx] = 0xff3a3ad8; frame.color[(by - 1) * LW + bx] = 0xfff4f4f4;
+  }
+  if (g.pop) { const k = Math.min(1, g.pop.t / 1.1); blit(g.pop.px, g.pop.x, g.pop.y - k * 16 + 12, 1 - Math.max(0, k - 0.6) / 0.4); }
+}
+
 function render(dt) {
   update(dt);
   stepLunge(dt);
+  stepGather(dt);
   paintBackground(scroll);
   clearFrame(frame);
   // embers: little lights
@@ -560,6 +641,7 @@ function render(dt) {
   for (const w of weather) { w.update(dt); w.draw(frame, 'back'); }
   for (const e of live) e.f.draw(frame, 'back');
   if (campFx) campFx.draw(frame);
+  drawGather();
   // the monster
   if (M.m && M.fade < 1) {
     const alpha = M.fade > 0 ? 1 - M.fade : 1, blink = M.hurt > 0 && Math.floor(M.hurt * 30) % 2 === 0;
@@ -587,7 +669,7 @@ function render(dt) {
       if (a.act.t >= a.act.dur) a.act = null;
     }
     if (a.down) p = { crouch: 0, fx: -2, fy: -14, bx: 3, by: -14 };
-    else if (phase === 'walk') p = walkPose(a.who, a.t + 0.4);
+    else if (phase === 'walk' && !G.node) p = walkPose(a.who, a.t + 0.4);
     else p = restPose(a.who, a.t + 0.7);
     const r = posed(withShield(a.who, p), a.look); a.last = r;
     const blink = a.hurt > 0 && Math.floor(a.hurt * 30) % 2 === 0;
@@ -596,12 +678,13 @@ function render(dt) {
   // the hero
   if (H.look) {
     const { p, off, rot } = heroPose(dt);
-    const r = posed(withShield(H.who, p), H.look);
+    const r = posed(G.node && !H.act && !H.down ? p : withShield(H.who, p), H.look);   // working a node: the tool, no shield
     H.last = r;
     feedTrail('hero', striking(H.act), r, H.x + off + (p.x || 0), GROUND + (p.y || 0), false, H.t);
     const blink = H.hurt > 0 && Math.floor(H.hurt * 30) % 2 === 0;
     drawPosed(frame, r, H.x + off + (p.x || 0), GROUND + (p.y || 0) - (rot ? 1 : 0), false, { alpha: H.down ? 0.7 : 1, flash: blink ? { color: 0xff5050ff, amount: 0.5 } : null, glowT: H.t, rotate: rot || 0 });
   }
+  drawGatherFront();
   if (rageFx) rageFx.draw(frame);
   for (const w of weather) w.draw(frame, 'front');
   for (const e of live) e.f.draw(frame, 'front');
@@ -748,6 +831,12 @@ const EFX = {
     H.who = { weapon: spec.cls === 'wizard' && !w ? 'quarterstaff' : w, shield: !!(spec.gear && spec.gear.offhand) && !(w && TWO[w]), off: spec.gear && spec.gear.offWeapon && !(w && TWO[w]) ? spec.gear.offWeapon.base : null };
   },
   setMonster, setAllies, allyStrike, strikeAlly,
+  // a gathering find: the hero stops at the node (kind: mining, wood, skinning, herbs, fishing; z: the material tier)
+  // and works it; find: { key, n } floats the material's icon up (key as in S.mats, e.g. 'metal0'), or null for nothing
+  gatherNode(kind, z, find) {
+    const K = GATHER[kind]; if (!K || M.m) return;
+    G.node = { kind, tool: K.tool, art: nodePixels(K.node, z), x: H.x + K.dx, t: 0, dur: 2.6, find: find || null, popped: false, pop: null };
+  },
   allyDown(key, down) { const a = allyOf(key); if (a) a.down = !!down; },
   allyHeal(key, amt) { const a = allyOf(key); if (a) number('+' + amt, allyTop(a), 'heal'); },
   // phases: walk (the road scrolls), fight, camp (campfire), town (standing still), down; text: a line shown in camp or town
