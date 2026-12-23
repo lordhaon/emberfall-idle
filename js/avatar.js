@@ -471,6 +471,12 @@ function finish(S, L) {
   const hN = S.armN.end; out.hand = [Math.round(hN[0]), -Math.round(hN[1])];
   const hd = S.B.head.t; out.head = [Math.round(hd[0]), -Math.round(hd[1])];
   const ch = S.B.chest.t; out.chest = [Math.round(ch[0]), -Math.round(ch[1])];
+  // the weapon's tip: its pixel farthest from the hand (for swing trails)
+  let far = -1;
+  for (const i of list) if (Part[i] === PART.weapon) {
+    const x = (i % BW) - OX, y = ((i / BW) | 0) - OY, d = (x - out.hand[0]) ** 2 + (y - out.hand[1]) ** 2;
+    if (d > far) { far = d; out.tip = [x, y]; }
+  }
   for (const i of list) { Part[i] = 0; Glow[i] = 0; }
   touched.length = 0;
   return out;

@@ -1,0 +1,20 @@
+frog view E (canvas: ox 32, ground row 40; depth: bigger = nearer the camera)
+bone          joint x,y     tail x,y   depth
+footR         21,39        32,40         8.7
+thighR        21,34        31,37         7.7
+shinR         31,37        21,39         7.5
+armR          33,29        35,35         5.0
+eyeR          37,22        37,20         5.0
+forearmR      35,35        35,40         5.0
+handR         35,40        38,40         5.0
+body          19,32        32,25         0.0
+throat        35,29        39,29        -0.0
+jaw           32,28        42,28        -0.0
+head          32,25        42,25        -0.0
+armL          33,29        35,35        -5.0
+eyeL          37,22        37,20        -5.0
+forearmL      35,35        35,40        -5.0
+handL         35,40        38,40        -5.0
+shinL         31,37        21,39        -7.5
+thighL        21,34        31,37        -7.7
+footL         21,39        32,40        -8.7

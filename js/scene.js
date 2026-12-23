@@ -5,15 +5,6 @@ import { createFrame, clearFrame, createFx, composite, poseAt, hex, mix } from '
 import { buildLook, posed, drawPosed, actorOf, weaponIcon, BODIES } from './avatar.js';
 import * as MON from './monsters.js';
 // critters
-import * as slime from '../pixelfx/fx/critters/slime.js';
-import * as bat from '../pixelfx/fx/critters/bat.js';
-import * as snake from '../pixelfx/fx/critters/snake.js';
-import * as wisp from '../pixelfx/fx/critters/wisp.js';
-import * as ghost from '../pixelfx/fx/critters/ghost.js';
-import * as skull from '../pixelfx/fx/critters/flying-skull.js';
-import * as eyeball from '../pixelfx/fx/critters/eyeball.js';
-import * as frog from '../pixelfx/fx/critters/frog.js';
-import * as cursed from '../pixelfx/fx/status/cursed.js';
 // swings: we borrow their pose tracks
 import * as swSlash from '../pixelfx/fx/melee/sword-slash.js';
 import * as swCleave from '../pixelfx/fx/melee/heavy-cleave.js';
@@ -32,6 +23,22 @@ import * as bluntHit from './mbfx/impacts/blunt-hit.js';
 import * as hitFlash from './mbfx/impacts/hit-flash.js';
 import * as dmgNum from './mbfx/ui/damage-number.js';
 import * as critNum from './mbfx/ui/crit-number.js';
+import { createSprite } from './mbfx/sprite.js';
+import { CRITTERS as SPRITES } from './critters.js';
+import * as swingTrail from './mbfx/melee/swing-trail.js';
+import * as groundSlam from './mbfx/monster/ground-slam.js';
+import * as sporeBurst from './mbfx/monster/spore-burst.js';
+import * as acidSplash from './mbfx/monster/acid-splash.js';
+import * as lifeSteal from './mbfx/monster/life-steal.js';
+import * as shieldBlock from './mbfx/impacts/shield-block.js';
+import * as levelUp from './mbfx/ui/level-up.js';
+import * as cursed from './mbfx/status/cursed.js';
+import * as rage from './mbfx/status/rage.js';
+import * as stunned from './mbfx/status/stunned.js';
+import * as poisoned from './mbfx/status/poisoned.js';
+import * as poof from './mbfx/death/poof.js';
+import * as soulRise from './mbfx/death/soul-rise.js';
+import * as coinDrop from './mbfx/death/coin-drop.js';
 import * as fireBreath from './mbfx/spells/fire-breath.js';
 import * as flamePillar from './mbfx/spells/flame-pillar.js';
 import * as frostBreath from './mbfx/spells/frost-breath.js';
@@ -42,18 +49,6 @@ import * as heal from './mbfx/spells/heal.js';
 import * as zapHit from './mbfx/spells/zap-hit.js';
 import * as sparkArc from './mbfx/spells/spark-arc.js';
 import * as campfire from '../pixelfx/fx/fire/campfire.js';
-import * as shieldBlock from '../pixelfx/fx/impacts/shield-block.js';
-import * as groundSlam from '../pixelfx/fx/impacts/ground-slam.js';
-import * as rage from '../pixelfx/fx/status/rage.js';
-import * as levelUp from '../pixelfx/fx/ui/level-up.js';
-import * as poof from '../pixelfx/fx/spawn/poof.js';
-import * as soulRise from '../pixelfx/fx/spawn/soul-rise.js';
-import * as coinDrop from '../pixelfx/fx/spawn/coin-drop.js';
-import * as sporeBurst from '../pixelfx/fx/nature/spore-burst.js';
-import * as acidSplash from '../pixelfx/fx/nature/acid-splash.js';
-import * as lifeSteal from '../pixelfx/fx/shadow/life-steal.js';
-import * as stunned from '../pixelfx/fx/status/stunned.js';
-import * as poisoned from '../pixelfx/fx/status/poisoned.js';
 // weather, one or two per zone
 import * as wFireflies from '../pixelfx/fx/weather/fireflies.js';
 import * as wLeaves from '../pixelfx/fx/weather/falling-leaves.js';
@@ -170,8 +165,8 @@ function swingFor(who) {
     delete q.ghost;
     return [t, q, how];
   });
-  const hitT = act.hits[0].t;
-  return { track, hitT, ts: track[0][0], te: Math.min(track[track.length - 1][0], hitT + 0.45), reach: act.target.x };
+  const hitT = act.hits[0].t, hk = Math.max(0, track.findIndex(([t]) => t >= hitT - 1e-6));
+  return { track, hitT, trailFrom: track[Math.max(0, hk - 2)][0], ts: track[0][0], te: Math.min(track[track.length - 1][0], hitT + 0.45), reach: act.target.x };
 }
 const CAST = [
   [0, { ...READY }], [0.16, { ...READY, crouch: 4, lean: -2, fx: 4, fy: -34, bx: 3, by: -30, armsFront: true }],
@@ -183,8 +178,6 @@ function castTrack(who) {
 }
 
 // ---------- the monster ----------
-const CRITTERS = { slime, bat, snake, wisp, ghost, skull, eyeball };
-const SLIME_PAL = [null, ['#1a0606', '#3a0c0a', '#6a1a12', '#a8301a', '#e05a2a', '#ff9a4a', '#ffe0b0'], ['#0a0618', '#1a1038', '#2a1a5a', '#4a2a8a', '#7a4ac0', '#b48aec', '#ecdcff'], ['#1a0408', '#3a0810', '#6a0e1c', '#a8182c', '#e03040', '#ff7a7a', '#ffd0d0']];
 const HUMANOID = {
   goblin: { look: 'goblin', weapon: 'scimitar' }, bullywug: { look: 'bullywug', weapon: 'spear' }, skeleton: { look: 'skeleton', weapon: 'shortsword' },
   ogre: { look: 'ogre', weapon: 'greatclub' }, boneking: { look: 'boneking', weapon: 'greatsword' },
@@ -199,20 +192,27 @@ const WYRMS = { wyrm: 1, wyvern: 1, behir: 1 };
 Object.assign(BEASTS, { gelcube: MON.gelCube, stirge: MON.stirge, batswarm: MON.batSwarm, magmamephit: MON.mephit, icemephit: MON.mephit, claw: MON.crawlingClaw, mimic: MON.mimic });
 const FIXED_TINT = { magmamephit: 0, icemephit: 1 };
 // versions drawn by a pixelfx critter in other colors
-const RECOLOR = {
-  ochre: [slime, { palette: ['#1a1004', '#3a2408', '#6a440e', '#a86a14', '#e09a2a', '#ffc85a', '#fff0b0'] }],
-  constrictor: [snake, { flip: true, palette: ['#140c06', '#2e1c0c', '#4a3014', '#6e4a20', '#9a6e34', '#c89a5a', '#f0d8a8'], belly: ['#3a2a14', '#8a7040', '#d8c088'] }],
-  frog: [frog, { flip: true }],
-  specter: [ghost, { palette: ['#06040c', '#120a1e', '#221436', '#3a2258', '#5a3a80', '#8a6ab0', '#c8b0e8'] }],
-  banshee: [ghost, { palette: ['#0a1410', '#14281e', '#244a36', '#3e7a5a', '#6ab08a', '#a8e0c0', '#f0fff8'] }],
-  gazer: [eyeball, { iris: ['#2a0c0c', '#6a1a1a', '#c03a2a', '#f08a5a', '#ffe0b0'], flesh: ['#0c0c1e', '#1a1a4a', '#2c2c7c', '#4a4ab0', '#7a7ae0'] }],
-};
+// our own hand-made critters (js/critters.js): the sprite to use for a monster kind and tint
+const SLIME_KEYS = ['slime', 'slime_red', 'slime_purple', 'slime_crimson'];
+const SKULL_KEYS = ['skull', 'skull_green', 'skull_purple'];   // a flameskull's fire colour, picked at random each fight
+function spriteKey(k, tint) {
+  if (k === 'slime') return SLIME_KEYS[tint] || 'slime';
+  if (k === 'ochre') return 'slime_ochre';
+  return SPRITES[k] ? k : null;
+}
+// our critters' second attacks: played for their special, or now and then instead of a plain attack (looks only)
+const SPECIAL_ANIM = { snake: 'spit', skull: 'spit', wisp: 'zap', frog: 'swallow', banshee: 'wail' };
+const ALT_ANIM = { bat: 'screech', ghost: 'wail', specter: 'wail', eyeball: 'lash', gazer: 'lash' };
+const STILL_ANIM = { spit: 1, zap: 1, wail: 1, screech: 1 };   // these stay put (no lunge)
+function spriteAnim(name) { return M.sprite && M.fx && M.fx.has(name) ? name : null; }
+// critters that end their death on the floor (the poof goes there), not where they hovered
+const FALLS = { bat: 1, skull: 1 };
 const FLY_HIGH = { bat: 1, stirge: 1, batswarm: 1 }, FLY_LOW = { wisp: 1, magmamephit: 1, icemephit: 1 };
 const UNDEAD = { skeleton: 1, boneking: 1, ghost: 1, skull: 1, zombie: 1, ghoul: 1, specter: 1, banshee: 1, claw: 1 };  // big beasts, drawn facing right so flipped
 const M = { m: null, kind: null, fx: null, look: null, who: null, x: MON_X, y: 0, act: null, hurt: 0, fade: 0, dead: false, lunge: 0, flying: false, t: 0, enter: 0, last: null };
 function setMonster(m) {
   if (M.fx) M.fx.stop();
-  M.m = m; M.kind = m ? m.type || m.kind : null; M.fx = null; M.look = null; M.who = null; M.act = null; M.hurt = 0; M.fade = 0; M.dead = false; M.lunge = 0; M.t = 0; M.enter = 0;
+  M.m = m; M.kind = m ? m.type || m.kind : null; M.fx = null; M.sprite = false; M.look = null; M.who = null; M.act = null; M.hurt = 0; M.fade = 0; M.dead = false; M.lunge = 0; M.t = 0; M.enter = 0;
   if (!m) return;
   const tint = m.tint || 0, k = M.kind;
   M.flying = !!(FLY_HIGH[k] || FLY_LOW[k]);
@@ -221,14 +221,11 @@ function setMonster(m) {
     const h = HUMANOID[k];
     M.look = buildLook({ monster: h.look, tint });
     M.who = { weapon: h.weapon, shield: !!h.shield };
+  } else if (spriteKey(k, tint)) {
+    const key = k === 'skull' ? SKULL_KEYS[Math.floor(Math.random() * SKULL_KEYS.length)] : spriteKey(k, tint);
+    M.fx = createSprite(SPRITES, SPRITES[key] ? key : spriteKey(k, tint), { x: 0, y: 0 }); M.sprite = true;
   } else if (BEASTS[k]) {
     M.fx = createFx(BEASTS[k], { x: 0, y: 0, tint: FIXED_TINT[k] ?? tint, flip: !!WYRMS[k] || k === 'batswarm', seed: 1 + tint });
-  } else if (RECOLOR[k]) {
-    M.fx = createFx(RECOLOR[k][0], { x: 0, y: 0, seed: 1 + tint, ...RECOLOR[k][1] });
-  } else if (CRITTERS[k]) {
-    const o = { x: 0, y: 0, seed: 1 + tint, flip: k === 'snake' || k === 'bat' };
-    if (k === 'slime' && SLIME_PAL[tint]) o.palette = SLIME_PAL[tint];
-    M.fx = createFx(CRITTERS[k], o);
   }
 }
 // where on the monster things land: its middle, its top
@@ -343,7 +340,7 @@ const later = (t, fn) => timers.push({ t, fn });
 // the monster's actions. info: { special, hit, crit, dmg, dmgType, label, shielded }
 function monStrike(info, onHit) {
   const done = () => {
-    if (info.shielded) { spawn(shieldBlock, { x: H.x, y: GROUND, actor: heroActor(), light: 0.8 }); number('BLOCK', heroTop(), 'miss'); }
+    if (info.shielded) { spawn(shieldBlock, { x: H.x, y: GROUND, height: heroH() }); number('BLOCK', heroTop(), 'miss'); }
     else if (info.kind === 'stun') number(info.stun ? 'STUN' : 'SAVE', heroTop(), 'miss');
     else if (info.hit || info.special) {
       if (info.dmg > 0) { impactOnHero(); number(info.crit ? info.dmg + '!' : info.dmg, heroTop(), info.crit ? 'crit' : 'in'); }
@@ -356,15 +353,28 @@ function monStrike(info, onHit) {
     const sw = swingFor(M.who);
     const dash = Math.max(0, M.x - H.x - sw.reach - 6);
     M.act = { kind: 'swing', sw, t: 0, dash, dur: 0.18 + (sw.te - sw.ts) * 0.75 + 0.2, onHit: done, fired: false };
-  } else M.act = { kind: 'lunge', t: 0, dur: 0.5, hitAt: 0.22, onHit: done, fired: false };
+  } else {
+    const alt = Math.random() < 1 / 3 && spriteAnim(ALT_ANIM[M.kind]);
+    if (alt) {
+      const [pre, all] = M.fx.timing(alt);
+      M.act = { kind: 'lunge', anim: alt, still: !!STILL_ANIM[alt], t: 0, dur: all, hitAt: pre, onHit: done, fired: false };
+    } else M.act = { kind: 'lunge', t: 0, dur: 0.5, hitAt: 0.22, onHit: done, fired: false };
+  }
 }
 function monSpecial(info, done) {
   const c = monCenter(), hx = H.x + 4, k = M.kind;
   const hy = GROUND - 18;
-  M.act = { kind: 'lunge', t: 0, dur: 0.6, hitAt: 9, onHit: null, fired: true };
+  // a critter with its own special animation: play it, and let the effect go off on its strike frame
+  const sa = info.kind !== 'hold' && !info.late && spriteAnim(SPECIAL_ANIM[k]);
+  if (sa && k !== 'frog') {
+    const [pre, all] = M.fx.timing(sa);
+    M.act = { kind: 'lunge', anim: sa, still: !!STILL_ANIM[sa], t: 0, dur: all, hitAt: pre, onHit: () => monSpecial({ ...info, late: true }, done), fired: false };
+    return;
+  }
+  if (!info.late) M.act = { kind: 'lunge', t: 0, dur: 0.6, hitAt: 9, onHit: null, fired: true };
   if (info.kind === 'hold') {
     // held: the squeeze, the acid, the drinking, at the start of a turn
-    if (k === 'stirge') spawn(lifeSteal, { x: H.x, y: GROUND, light: 0.6 }, { until: 0.8 });
+    if (k === 'stirge') spawn(lifeSteal, drainTo(H.x));
     else if (k === 'gelcube' || k === 'frog' || k === 'mimic') spawn(acidSplash, { x: H.x + 2, y: GROUND });
     else spawn(bluntHit, { x: H.x + 4, y: GROUND, height: 24 });
     later(0.25, done);
@@ -372,44 +382,45 @@ function monSpecial(info, done) {
     M.act = { kind: 'lunge', t: 0, dur: 0.6, hitAt: 0.25, onHit: () => {
       if (info.hit) {
         window.EFX.label(info.kind === 'engulf' ? 'ENGULFED' : info.kind === 'swallow' ? 'SWALLOWED' : 'LATCHED ON', 'hero', '#ff8a5a');
-        if (info.kind === 'drain') spawn(lifeSteal, { x: H.x, y: GROUND, light: 0.6 }, { until: 0.8 });
+        if (info.kind === 'drain') spawn(lifeSteal, drainTo(H.x));
         else spawn(acidSplash, { x: H.x + 2, y: GROUND });
       }
       done();
     }, fired: false };
+    if (sa) { const [pre, all] = M.fx.timing(sa); Object.assign(M.act, { anim: sa, dur: all, hitAt: pre }); }
   } else if ((k === 'magmamephit' || k === 'icemephit') && info.kind !== 'burst') {
     spawn(k === 'icemephit' ? frostBreath : fireBreath, { x: c[0] - 8, y: c[1] - 4, flip: true, light: 0.9, angle: 0.15 }, { until: 0.7 });
     later(0.5, done);
   } else if (info.kind === 'wail') {
-    spawn(cursed, { x: H.x, y: GROUND, actor: heroActor(), light: 0.7 }, { until: 1.2 }); shake(3, 0.5);
+    spawn(cursed, { x: H.x, y: GROUND, height: heroH() }, { until: 1.2 }); shake(3, 0.5);
     later(0.5, done);
   } else if (k === 'gazer') {
     const pal = info.ray === 'frost' ? ['#06101e', '#0e2440', '#1a4a7a', '#3a7ab8', '#6ab0e8', '#a8dcff', '#e8f8ff', '#ffffff'] : info.ray === 'fear' ? PAL.necrotic : ['#140a1e', '#2a1440', '#4a2a7a', '#7a4ab8', '#a87ae0', '#d0b0ff', '#f0e8ff', '#ffffff'];
     spawn(magicMissile, { x: c[0] - 6, y: GROUND, height: GROUND - c[1], reach: -(c[0] - 6 - hx), flip: true, palette: pal, light: 1 });
-    later(0.9, () => { if (info.stun) spawn(stunned, { x: H.x, y: GROUND, actor: heroActor(), light: 0.6 }, { until: 1.6 }); done(); });
+    later(0.9, () => { if (info.stun) spawn(stunned, { x: H.x, y: GROUND, height: heroH() }, { until: 1.6 }); done(); });
   } else if (k === 'wyrm') {
     const mouth = [M.x - 40, GROUND - 58];
     M.fx.options.jaw = 1;
     spawn(info.dmgType === 'cold' ? frostBreath : fireBreath, { x: mouth[0], y: mouth[1], flip: true, light: 1, angle: -0.35 }, { until: 0.9 });
     later(0.6, done); later(1.1, () => { if (M.fx) delete M.fx.options.jaw; });
   } else if (k === 'ogre') {
-    later(0.25, () => { spawn(groundSlam, { x: M.x - 30, y: GROUND, reach: 70, light: 0.8 }); shake(4, 0.5); });
+    later(0.25, () => { spawn(groundSlam, { x: M.x - 30, y: GROUND, reach: 70 }); shake(4, 0.5); });
     later(0.55, done);
   } else if (k === 'mushroom' || k === 'myconid') {
     // Pacifying Spores: a cloud of spores; on a failed save the hero reels, stunned
     spawn(sporeBurst, { x: c[0] - 20, y: GROUND });
-    later(0.7, () => { if (info.stun) spawn(stunned, { x: H.x, y: GROUND, actor: heroActor(), light: 0.6 }, { until: 1.8 }); done(); });
+    later(0.7, () => { if (info.stun) spawn(stunned, { x: H.x, y: GROUND, height: heroH() }, { until: 1.8 }); done(); });
   } else if (info.kind === 'burst') {
     // the gas spore's Death Burst: it goes up in a cloud of poison
     if (info.dmgType === 'fire') spawn(bigBoom, { x: c[0], y: GROUND + M.y, light: 1 });
     else if (info.dmgType === 'cold') { spawn(iceShatter, { x: c[0], y: GROUND + M.y }); spawn(bigBoom, { x: c[0], y: GROUND + M.y, palette: ['#06101e', '#0e2440', '#1a4a7a', '#3a7ab8', '#6ab0e8', '#a8dcff', '#e8f8ff', '#ffffff', '#ffffff'], light: 0.8 }); }
-    else { spawn(sporeBurst, { x: c[0] - 10, y: GROUND, light: 0.6 }); spawn(bigBoom, { x: c[0], y: GROUND, palette: PAL.acid, light: 0.8 }); }
+    else { spawn(sporeBurst, { x: c[0] - 10, y: GROUND }); spawn(bigBoom, { x: c[0], y: GROUND, palette: PAL.acid, light: 0.8 }); }
     shake(3, 0.35);
     later(0.45, done);
   } else if (k === 'wyvern') {
     // Stinger: it whips its tail in; on a hit, poison
     M.act = { kind: 'lunge', t: 0, dur: 0.55, hitAt: 0.25, onHit: () => {
-      if (info.hit) { spawn(acidSplash, { x: hx, y: GROUND }); spawn(poisoned, { x: H.x, y: GROUND, actor: heroActor(), light: 0.5 }, { until: 1.4 }); }
+      if (info.hit) { spawn(acidSplash, { x: hx, y: GROUND }); spawn(poisoned, { x: H.x, y: GROUND, height: heroH() }, { until: 1.4 }); }
       done();
     }, fired: false };
   } else if (k === 'behir' || k === 'constrictor' || k === 'mimic') {
@@ -424,12 +435,16 @@ function monSpecial(info, done) {
   else if (k === 'eyeball' || k === 'boneking') {
     const pal = k === 'boneking' ? PAL.necrotic : ['#1a0408', '#3a0810', '#6a0e1c', '#a8182c', '#e03040', '#ff7a7a', '#ffd0d0', '#ffffff'];
     spawn(magicMissile, { x: c[0] - 6, y: GROUND, height: GROUND - c[1], reach: -(c[0] - 6 - hx), flip: true, palette: pal, light: 1 });
-    if (k === 'boneking') spawn(lifeSteal, { x: hx, y: GROUND, light: 0.8 }, { until: 1 });
+    if (k === 'boneking') spawn(lifeSteal, drainTo(hx));
     later(1.0, done);
   } else later(0.3, done);
 }
 
 function heroTop() { const r = H.last; return r ? [H.x + 2, GROUND + r.y0 - 2] : [H.x, GROUND - 44]; }
+// life drained from the hero at x to the monster: where its orbs fly
+function drainTo(x) { const c = monCenter(); return { x, y: GROUND, height: heroH(), reach: c[0] - x, to: GROUND - c[1] }; }
+// the hero's height above the floor, for effects that wrap the body
+function heroH() { return Math.max(20, GROUND - heroTop()[1] - 2); }
 function heroActor() { return H.last ? actorOf(H.last) : undefined; }
 
 // ---------- updates ----------
@@ -441,11 +456,29 @@ function sampleSwing(a, dt, who) {
   else if (a.t < inT + mid) { off = a.dash; tt = sw.ts + (sw.te - sw.ts) * ((a.t - inT) / mid); }
   else { off = a.dash * (1 - easeIn((a.t - inT - mid) / outT)); tt = sw.te; }
   if (!a.fired && tt >= sw.hitT) { a.fired = true; if (a.onHit) a.onHit(); }
+  a.tt = tt;
   const p = poseAt(sw.track, tt);
   return { p, off, done: a.t >= a.dur };
 }
 const easeOut = (u) => 1 - (1 - Math.min(1, u)) ** 2, easeIn = (u) => Math.min(1, u) ** 2;
 
+// swing trails: one per swinger, fed the weapon tip each frame of a swing
+const trails = { hero: null, mon: null };
+// only the strike leaves a trail: the moment before the hit and just after, not the wind-up or the recovery
+const striking = (a) => !!(a && a.kind === 'swing' && a.tt !== undefined && a.tt >= a.sw.trailFrom && a.tt < a.sw.hitT + 0.06);
+function feedTrail(key, swinging, r, x, y, flip, t) {
+  if (swinging && r && r.tip) {
+    if (!trails[key]) trails[key] = makeFx(swingTrail, { x: 0, y: 0, pts: [] });
+    const s = flip ? -1 : 1, o = trails[key].options;
+    o.pts.push({ tip: [x + s * r.tip[0], y + r.tip[1]], hand: [x + s * r.hand[0], y + r.hand[1]], t });
+    if (o.pts.length > 12) o.pts.shift();
+  }
+  const f = trails[key];
+  if (!f) return;
+  f.options.now = t;
+  if (!swinging && (!f.options.pts.length || t - f.options.pts[f.options.pts.length - 1].t > 0.3)) { trails[key] = null; return; }
+  f.draw(frame);
+}
 let phase = 'walk', scroll = 0, campFx = null, rageFx = null, phaseText = '';
 const frame = createFrame(LW, LH);
 let heroSpecKey = '';
@@ -460,6 +493,12 @@ function update(dt) {
   if (M.fade > 0) M.fade += dt * 1.6;
   if (M.m && M.enter < 1) M.enter = Math.min(1, M.enter + dt);
   if (M.fx) { M.fx.update(dt); M.fx.options.x = M.x + monOffset() + (1 - M.enter) * 90; M.fx.options.y = GROUND + M.y; }
+  if (M.sprite && M.fx) {   // our critters: their own attack, hurt and idle frames
+    const a = M.act;
+    if (a && a.kind === 'lunge') M.fx.pose(a.anim || 'attack', a.t / a.dur, a.hitAt / a.dur);
+    else if (M.hurt > 0) M.fx.pose('hurt');
+    else M.fx.pose('idle');
+  }
   for (let i = live.length - 1; i >= 0; i--) {
     const e = live[i]; e.age += dt; e.f.update(dt);
     if (e.move) e.move(e);
@@ -506,7 +545,7 @@ function monPose(dt) {
 function stepLunge(dt) {
   const a = M.act; if (!a || a.kind !== 'lunge') return;
   a.t += dt;
-  M.lunge = Math.min(1, a.t / a.dur);
+  M.lunge = a.still ? 0 : Math.min(1, a.t / a.dur);
   if (!a.fired && a.t >= a.hitAt) { a.fired = true; if (a.onHit) a.onHit(); }
   if (a.t >= a.dur) { M.act = null; M.lunge = 0; }
 }
@@ -529,11 +568,12 @@ function render(dt) {
       const r = posed(withShield(M.who, p), M.look);
       M.last = r;
       const big = M.m.boss;
+      feedTrail('mon', striking(M.act), r, M.x + off - (p.x || 0), GROUND + (p.y || 0), true, M.t);
       drawPosed(frame, r, M.x + off - (p.x || 0), GROUND + (p.y || 0), true, { alpha, flash: blink ? { color: 0xffffffff, amount: 0.7 } : null, glowT: M.t });
       void big;
     } else if (M.fx) {
       if (alpha < 1 && !M.fx._stopped) { M.fx.stop(); M.fx._stopped = true; }
-      if (!blink) M.fx.draw(frame);
+      if (M.sprite || !blink) M.fx.draw(frame);
     }
   }
   // the party behind the hero: a companion, then escorts
@@ -558,6 +598,7 @@ function render(dt) {
     const { p, off, rot } = heroPose(dt);
     const r = posed(withShield(H.who, p), H.look);
     H.last = r;
+    feedTrail('hero', striking(H.act), r, H.x + off + (p.x || 0), GROUND + (p.y || 0), false, H.t);
     const blink = H.hurt > 0 && Math.floor(H.hurt * 30) % 2 === 0;
     drawPosed(frame, r, H.x + off + (p.x || 0), GROUND + (p.y || 0) - (rot ? 1 : 0), false, { alpha: H.down ? 0.7 : 1, flash: blink ? { color: 0xff5050ff, amount: 0.5 } : null, glowT: H.t, rotate: rot || 0 });
   }
@@ -722,30 +763,42 @@ const EFX = {
   healNum(amt) { number('+' + amt, heroTop(), 'heal'); },   // a quiet +HP over the hero (resting)
   heal(amt, potion) {
     if (potion) H.act = { kind: 'drink', t: 0, dur: 0.5 };
-    spawn(heal, { x: H.x, y: GROUND, actor: heroActor(), light: 0.8 });
+    spawn(heal, { x: H.x, y: GROUND, height: heroH() });
     number('+' + amt, heroTop(), 'heal');
   },
   rage(on) {
-    if (on && !rageFx) rageFx = createFx(rage, { x: H.x, y: GROUND, actor: heroActor(), light: 0.7 });
+    if (on && !rageFx) rageFx = makeFx(rage, { x: H.x, y: GROUND, height: heroH() });
     if (!on) rageFx = null;
   },
   status(kind) {
-    if (kind === 'paralyzed') spawn(stunned, { x: H.x, y: GROUND, actor: heroActor(), light: 0.6 }, { until: 1.6 });
+    if (kind === 'paralyzed') spawn(stunned, { x: H.x, y: GROUND, height: heroH() }, { until: 1.6 });
     else if (kind === 'free') spawn(hitSpark, { x: H.x - 16, y: GROUND, height: 20 });
   },
   monsterEvent(kind) {
     const c = monCenter();
     if (kind === 'split') { spawn(acidSplash, { x: c[0], y: GROUND }); M.hurt = 0.3; shake(1.5, 0.2); }
-    else if (kind === 'revive') { spawn(poof, { x: c[0], y: GROUND + M.y, light: 0.6 }); M.enter = 0; }
+    else if (kind === 'revive') { spawn(poof, { x: c[0], y: GROUND + M.y, height: GROUND + M.y - c[1], size: Math.min(2, Math.max(1, (GROUND + M.y - c[1]) / 16)) }); M.enter = 0; }
     else if (kind === 'fortitude') { M.hurt = 0.4; shake(1, 0.2); }
   },
-  shieldUp() { spawn(shieldBlock, { x: H.x, y: GROUND, actor: heroActor(), light: 0.8 }); },
-  levelUp() { spawn(levelUp, { x: H.x, y: GROUND, actor: heroActor(), text: 'LEVEL UP!', light: 0.9 }); },
+  shieldUp() { spawn(shieldBlock, { x: H.x, y: GROUND, height: heroH() }); },
+  levelUp() { spawn(levelUp, { x: H.x, y: GROUND, height: heroH(), text: 'LEVEL UP!' }); },
   kill(gold) {
     const c = monCenter(), undead = !!UNDEAD[M.kind];
+    if (M.sprite && M.fx) {
+      // our critters play their death first, then go up in the poof (where they fell)
+      const mm = M.m, k = M.kind, f = M.fx, wait = Math.min(0.6, f.deathLength * 0.8), low = FALLS[k];
+      f.die();
+      later(wait, () => {
+        if (M.m === mm) M.fade = 0.001;
+        const y = low ? GROUND : GROUND + M.y, h = low ? 6 : GROUND + M.y - c[1];
+        spawn(undead ? soulRise : poof, { x: c[0], y, height: h, size: 1 });
+      });
+      if (gold) later(wait + 0.3, () => spawn(coinDrop, { x: c[0], y: GROUND, height: GROUND - c[1], coins: Math.min(9, 3 + Math.floor(Math.log2(gold + 1))) }));
+      return;
+    }
     M.fade = 0.001;
-    spawn(undead ? soulRise : poof, { x: c[0], y: GROUND + M.y, light: 0.8, ...(undead ? { actor: M.last ? actorOf(M.last, true) : undefined } : {}) });
-    if (gold) later(0.35, () => spawn(coinDrop, { x: c[0], y: GROUND, coins: Math.min(9, 3 + Math.floor(Math.log2(gold + 1))), light: 0.6 }));
+    spawn(undead ? soulRise : poof, { x: c[0], y: GROUND + M.y, height: GROUND + M.y - c[1], size: Math.min(2, Math.max(1, (GROUND + M.y - c[1]) / 16)) });
+    if (gold) later(0.35, () => spawn(coinDrop, { x: c[0], y: GROUND, height: GROUND - c[1], coins: Math.min(9, 3 + Math.floor(Math.log2(gold + 1))) }));
   },
   label(t, who, color) {
     const x = who === 'hero' ? HERO_X : MON_X;
