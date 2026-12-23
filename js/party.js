@@ -489,8 +489,10 @@
         const st = statsOf(k.c);
         h += '<div class="row"><span>' + esc(label(k.c)) + '<br><span class="muted">' + st.maxHp + ' HP · AC ' + st.ac + ' · ' + esc(termsText(k.c)) + ' Fee now: ' + fmt(k.fee) + 'g</span></span>' + (k.taken ? '<span class="muted">hired</span>' : '<button class="btn small" data-ghire="' + i + '"' + (comp() || money < k.fee ? ' disabled' : '') + '>Hire</button>') + '</div>';
       });
-      return h + mapBlock() + partsBlock(true);
+      if (bankView) return h.split('<h4>')[0] + '<button class="btn small" data-bkback>Back to the hall</button>' + api.bank().html();
+      return h + '<button class="btn" data-bkopen>🏦 Guild bank<small>gold, gear, materials, potions, food, parts</small></button>' + mapBlock() + partsBlock(true);
     }
+    let bankView = false;
     // a map to a town nobody has told you about: the route roll always succeeds (one a day)
     function mapBlock() {
       const mi = Wd.mapInfo();
@@ -509,7 +511,10 @@
     }
     function bindHall(p) {
       const s = S(), g = s.guild;
-      const lv = p.querySelector('[data-hleave]'); if (lv) lv.onclick = () => api.closeHall();
+      const lv = p.querySelector('[data-hleave]'); if (lv) lv.onclick = () => { bankView = false; api.closeHall(); };
+      const bo = p.querySelector('[data-bkopen]'); if (bo) bo.onclick = () => { bankView = true; api.dirty(); };
+      const bb = p.querySelector('[data-bkback]'); if (bb) bb.onclick = () => { bankView = false; api.dirty(); };
+      if (bankView && g.joined) api.bank().bind(p);
       p.querySelectorAll('[data-claim]').forEach((b) => b.onclick = () => Wd.claim(b.dataset.claim, () => api.dirty()));
       const mp = p.querySelector('[data-gmap]'); if (mp) mp.onclick = () => { Wd.buyMap(); api.dirty(); };
       const j = p.querySelector('[data-gjoin]'); if (j) j.onclick = () => { g.joined = true; say('You sign the ledger of ' + GUILD + '. Copper rank.', 'g'); sfx('quest'); api.dirty(); api.save(); };

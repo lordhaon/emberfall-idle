@@ -24,7 +24,11 @@ w.onload = () => {
               const sm = document.createElement('script'); sm.src = 'js/smithy.js';
               sm.onload = () => {   // then gather.js (gathering trips), then game.js
                 const gt = document.createElement('script'); gt.src = 'js/gather.js';
-                gt.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+                gt.onload = () => {   // then bank.js (the guild bank), then game.js
+                  const bk = document.createElement('script'); bk.src = 'js/bank.js';
+                  bk.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+                  document.body.appendChild(bk);
+                };
                 document.body.appendChild(gt);
               };
               document.body.appendChild(sm);

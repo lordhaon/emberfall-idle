@@ -1734,7 +1734,17 @@
     manage: (who) => { viewId = who; tab = 'hero'; heroSub = 'gear'; gotoTab('hero'); dirty = true; },
     closeHall: () => { hallOpen = false; lastPanel = ''; dirty = true; },
     town: () => Wd.here(),
+    bank: () => Bk,
   }, Wd);
+
+  // the guild bank: members only, at any guild hall (js/bank.js)
+  const Bk = window.EFBank({
+    R, esc, fmt, toast, sfx, save,
+    S: () => S,
+    dirty: () => { lastPanel = ''; dirty = true; },
+    bagMax: () => Bg.max(), bagUsed: () => Bg.used(),
+    matName: (k) => Sm.matName(k), foodName: (k) => Bg.FOODS[k].name,
+  });
 
   // the Smithy: materials and salvage (js/smithy.js, DESIGN-CRAFTING.md step 1)
   const Sm = window.EFSmithy({
