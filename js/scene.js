@@ -2,7 +2,7 @@
 // pixelfx's skeleton), the monster (pixelfx critters, rigged humanoids, or our own pixelfx-style beasts) and every
 // hit, spell and number as a pixelfx effect. game.js drives it through window.EFX.
 import { createFrame, clearFrame, createFx, composite, poseAt, hex, mix } from '../pixelfx/core/index.js';
-import { buildLook, posed, drawPosed, actorOf, weaponIcon, BODIES } from './avatar.js';
+import { buildLook, posed, drawPosed, actorOf, weaponIcon, BODIES } from './hero.js';
 import * as MON from './monsters.js';
 // critters
 // swings: we borrow their pose tracks
