@@ -186,6 +186,8 @@
   function gainGold(n) { S.gold += Pt.takeCut(Math.round(n * (1 + (stats.gold || 0) / 100) * boost('gold') * Pt.xpMult())); }
   // add an item to the bag, or sell it if auto-sell says so or the bag is full; returns 'kept' or 'sold'
   function addItem(it, quiet) {
+    if (it.z == null) it.z = Wd.area();                  // the zone it was found in: its salvage tier
+    if (!Bg.full() && Sm.markDrop(it)) { S.bag.push(it); dirty = true; if (!quiet) { toast('Found ' + rarSpan(it) + ' ⚒'); sfx('item'); } return 'kept'; }
     if (it.rarity > S.settings.autoSell && Pt.firstPick(it)) return 'claimed';
     if (it.rarity <= S.settings.autoSell || Bg.full()) { S.gold += it.value; if (!quiet) toast('Sold ' + rarSpan(it) + ' +' + it.value + 'g'); return 'sold'; }
     S.bag.push(it); dirty = true;
@@ -209,6 +211,7 @@
   function resume() {
     showZone();
     if (S.rest) { FX.setMonster(null); setPhase('camp', restText()); return; }
+    if (S.trip) { FX.setMonster(null); setPhase('road'); return; }   // out on a gathering trip (js/gather.js)
     if (S.travel.at != null) { enterTown(); return; }
     if (S.travel.hold) { holdUp(); return; }
     FX.setMonster(null); setPhase('road');
@@ -223,6 +226,15 @@
     if (r.fight) { B.m = r.fight; B.monHpShown = B.m.hp; FX.setMonster(B.m); setPhase('walk'); }
     else if (r.hold) holdUp(true);
     else if (r.arrived) enterTown();
+  }
+  // a step of a gathering trip: a monster, a find, or home
+  function tripStep() {
+    const r = Gt.step(false);
+    if (!r || !r.back) Bg.roadStep(false);
+    sfx('step'); dirty = true; lastPanel = '';
+    if (!r) { if (!checkRest()) setPhase('road'); return; }
+    if (r.fight) { B.m = r.fight; B.monHpShown = B.m.hp; FX.setMonster(B.m); setPhase('walk'); }
+    else if (r.back) enterTown();
   }
   // a boss or rare: it waits until you choose
   function holdUp(fresh) {
@@ -546,6 +558,7 @@
     B.t += dt;
     if (S.rest && !inFight()) { if (B.phase !== 'camp') setPhase('camp', restText()); tickRest(); return; }
     if (B.phase === 'road') {
+      if (S.trip) { if (B.t >= STEP_SECONDS * (stats.slow ? 2 : 1)) tripStep(); return; }
       if (S.travel.at != null) { enterTown(); return; }
       if (S.travel.hold) { holdUp(); return; }
       if (B.t >= STEP_SECONDS * (stats.slow ? 2 : 1)) doStep();   // exhaustion 2: half speed
@@ -765,7 +778,7 @@
     if (on && !d) b.insertAdjacentHTML('beforeend', '<span class="dot"></span>'); else if (!on && d) d.remove();
   }
   $('chips').onclick = (e) => { const c = e.target.closest('.chip'); if (c) toast(c.dataset.tip); };
-  let tab = 'hero', heroSub = 'hero', lastPanel = '', tavernOpen = false, hallOpen = false, buffWas = '', viewId = 'hero';
+  let tab = 'hero', heroSub = 'hero', lastPanel = '', tavernOpen = false, hallOpen = false, smithOpen = false, buffWas = '', viewId = 'hero';
   // the 📜 badge on the scene: how many quests are ready to claim or hand in; tap for the quest window
   let qTabNow = 'daily';
   function questBadge() {
@@ -790,13 +803,13 @@
     dirty = false;
     const p = $('panel');
     const html = tab === 'hero' ? heroTabs() + (heroSub === 'gear' ? gearPanel() : heroSub === 'bag' ? bagPanel() : V().isHero ? memberBar() + heroPanel() : memberBar() + compHeroPanel())
-      : tab === 'party' ? Pt.panelHtml() : tab === 'map' ? (S.travel.at != null && hallOpen ? Pt.hallHtml() : tavernOpen && S.travel.at != null ? Tv.html() : (tavernOpen = hallOpen = false, Wd.panelMap())) : tab === 'shop' ? shopPanel() : tab === 'online' ? On.html() : menuPanel();
+      : tab === 'party' ? Pt.panelHtml() : tab === 'map' ? (S.travel.at != null && smithOpen ? Sm.html() : S.travel.at != null && hallOpen ? Pt.hallHtml() : tavernOpen && S.travel.at != null ? Tv.html() : (tavernOpen = hallOpen = smithOpen = false, Wd.panelMap())) : tab === 'shop' ? shopPanel() : tab === 'online' ? On.html() : menuPanel();
     if (html === lastPanel) return;
     lastPanel = html;
     p.innerHTML = html;
     bindPanel();
     p.querySelectorAll('[data-sub]').forEach((b) => b.onclick = () => { heroSub = b.dataset.sub; renderPanel(); });
-    if (tab === 'map') { if (hallOpen) Pt.bindHall(p); else if (tavernOpen) Tv.bind(p); else Wd.bindMap(p); }
+    if (tab === 'map') { if (smithOpen) Sm.bind(p); else if (hallOpen) Pt.bindHall(p); else if (tavernOpen) Tv.bind(p); else Wd.bindMap(p); }
     if (tab === 'party') Pt.bindPanel(p);
     if (tab === 'online') On.bind(p);
   }
@@ -855,6 +868,7 @@
     if (s.cls === 'wizard') rows.push(['Spell save DC', s.spellDC], ['Spell slots', s.slots.map((n, i) => (i + 1) + (['st', 'nd', 'rd'][i] || 'th') + ': ' + n).join(', ')]);
     if (s.cls === 'barbarian') rows.push(['Rage', (s.rageUses > 50 ? 'unlimited' : s.rageUses + ' per long rest') + ', +' + s.rageDmg + ' damage'], ['Features', (s.reckless ? 'Reckless Attack, ' : '') + (s.attacks > 1 ? 'Extra Attack, ' : '') + (s.brutal ? 'Brutal Critical +' + s.brutal + ' die' : 'Unarmored Defense')]);
     rows.push(['Race traits', traitList(s)]);
+    rows.push(['Tools', Sm.profText()]);
     if (s.gold) rows.push(['Gold bonus', '+' + s.gold + '%']);
     if (s.xp) rows.push(['XP bonus', '+' + s.xp + '%']);
     rows.push(['Monsters here', 'CR ' + R.CR[R.stageCrIndex(Wd.area() * 5 + 1)][0] + ' · boss CR ' + R.CR[Math.min(R.CR.length - 1, R.stageCrIndex(Wd.area() * 5 + 5) + R.BOSS_STEP)][0]]);
@@ -886,7 +900,7 @@
   function cellHtml(it, attrs, label, v) {
     if (!it) return '<div class="cell empty" ' + (attrs || '') + '><img src="' + itemIcon(null, label) + '" alt=""><span class="lbl">' + R.POS_NAMES[label] + '</span></div>';
     const up = isUpgrade(it, v) ? '<span class="up">▲</span>' : '', bad = R.canUse((v || V()).cls, it) ? '<span class="up" style="color:var(--bad)">✕</span>' : '';
-    return '<div class="cell" style="border-color:' + R.RARITIES[it.rarity].color + '" ' + (attrs || '') + '><img src="' + itemIcon(it) + '" alt="">' + (bad || up) + '</div>';
+    return '<div class="cell" style="border-color:' + R.RARITIES[it.rarity].color + '" ' + (attrs || '') + '><img src="' + itemIcon(it) + '" alt="">' + (bad || up) + (it.salv ? '<span class="salv">⚒</span>' : '') + '</div>';
   }
   // the hero's numbers if this item were worn instead of what is in its slot
   // where it would go: the first empty place it fits, else the first
@@ -1054,7 +1068,7 @@
     h += Bg.consumablesHtml(foodSec + potSec + (ammo ? '<h4>Ammunition</h4>' + ammo : ''));
     const qi = S.quests.log.filter((q) => q.kind === 'collect' && q.accepted && !q.claimed).map((q) => [q.title.replace('Collect: ', ''), Math.min(q.have, q.need), q.need]);
     h += Bg.questItemsHtml(qi);
-    h += partsHtml();
+    h += partsHtml() + Sm.matsHtml(false);
     return h;
   }
   // monster parts in the bag: sold at a guild hall
@@ -1152,6 +1166,7 @@
       if (isFriend(V()) && !why) { const cur = V().equip[pick]; h += '<p class="muted">Lent to ' + esc(V().name) + ': it stays yours and comes back to your bag when they go home. It is held back like their own gear at this level.' + (cur && cur.lent ? ' Their ' + esc(cur.name) + ' is set aside until you take yours back.' : '') + '</p>'; }
       const ps = R.posFor(it), btns = [
         { text: 'Sell +' + it.value + 'g', fn: () => { if (!owner.isHero && it.claimed) Pt.strike('you sold gear they claimed'); owner.bag.splice(idx, 1); S.gold += it.value; dirty = true; } },
+        ...(owner.isHero ? [{ text: it.salv ? 'Unmark ⚒' : 'Mark ⚒ salvage', fn: () => { if (it.salv) delete it.salv; else it.salv = true; dirty = true; save(); } }] : []),
         ...(same(owner, V()) ? giveBtn(it, idx) : []),
         { text: 'Close' },
       ];
@@ -1222,7 +1237,7 @@
     S.shop.items = [];
     for (let i = 0; i < 4; i++) {
       const r = R.lootRarity(cr, false);
-      const it = R.makeItem(r, null, null, cr); it.price = R.SHOP_PRICE[r];
+      const it = R.makeItem(r, null, null, cr); it.price = R.SHOP_PRICE[r]; it.z = Wd.area();
       S.shop.items.push(it);
     }
     S.shop.stage = shopStage();
@@ -1344,6 +1359,7 @@
     h += '<div class="row"><span>Auto-sell new drops</span><select data-autosell>' +
       '<option value="-1"' + (sell === -1 ? ' selected' : '') + '>Off</option>' +
       R.RARITIES.slice(0, 3).map((r, i) => '<option value="' + i + '"' + (sell === i ? ' selected' : '') + '>' + r.name + (i ? ' and below' : '') + '</option>').join('') + '</select></div>';
+    h += Sm.settingHtml();
     h += Sy.html();
     h += '<h3 style="margin-top:14px">About</h3><p class="muted">Emberfall Idle — rules follow D&amp;D 5e: d20 + modifier vs AC, damage dice, six ability scores, races, levels 1-20. Your hero keeps fighting for up to 8 hours while the app is closed. Art and effects drawn with pixelfx (MIT).</p>';
     h += '<div class="row"><span class="muted">Offline progress cap</span><span>8 hours</span></div>';
@@ -1424,6 +1440,7 @@
     const rk = p.querySelector('[data-restock]'); if (rk) rk.onclick = () => { if (S.gold >= restockCost()) { S.gold -= restockCost(); restockShop(); } };
     p.querySelectorAll('[data-set]').forEach((c) => c.onchange = () => { S.settings[c.dataset.set] = c.checked; applySound(); save(); });
     const as = p.querySelector('[data-autosell]'); if (as) as.onchange = () => { S.settings.autoSell = +as.value; save(); };
+    Sm.bindSetting(p);
     const rsBtn = p.querySelector('[data-reset]'); if (rsBtn) rsBtn.onclick = () => modal('<h3>Start over?</h3><p>This deletes ' + esc(S.name) + ', all gear and gold. It cannot be undone.</p>', [
       { text: 'Keep playing', primary: true }, { text: 'Delete and start over', fn: () => { S = null; localStorage.removeItem(SAVE_KEY); location.reload(); } }]);
   }
@@ -1468,9 +1485,10 @@
         if (end > seconds) break;
         t = Math.max(t, end); out.rests++; finishRest(true); continue;
       }
-      if (S.travel.at != null || S.travel.hold) break;      // in town, or a boss or rare waits for you
+      if ((S.travel.at != null && !S.trip) || S.travel.hold) break;      // in town (not out gathering), or a boss or rare waits for you
       t += STEP_SECONDS * (stats.slow ? 2 : 1); out.steps++;
-      const r = Wd.rollStep(sim);
+      const r = S.trip ? Gt.step(true) : Wd.rollStep(sim);
+      if (r && r.back) break;
       if (!r || !r.arrived) { const ex = S.exhaust; Bg.roadStep(true); if (S.exhaust !== ex) { recalc(); out.exhaust = S.exhaust; } }
       if (r && r.fight) {
         const m = r.fight, f = C.runFight(stats, res, m, S.settings, Pt.allies());
@@ -1659,22 +1677,33 @@
     recalc: () => { recalc(); B.heroHpShown = Math.min(B.heroHpShown, S.res.hp); dirty = true; },
     maxHp: () => C.maxHp(stats, S.res),
     inFight: () => inFight(),
-    partsStacks: () => (typeof Pt !== 'undefined' && S.guild ? Pt.partsStacks() : 0),
+    partsStacks: () => (typeof Pt !== 'undefined' && S.guild ? Pt.partsStacks() : 0) + (typeof Sm !== 'undefined' && S.mats ? Sm.stacks() : 0),
+  });
+  // gathering trips out from town (js/gather.js, DESIGN-CRAFTING.md step 4)
+  const Gt = window.EFGather({
+    R, esc, fmt, toast, modal, sfx, save, makeMonster,
+    S: () => S, stats: () => stats,
+    allies: () => Pt.allies(), bagFull: () => Bg.full(), matName: (k) => Sm.matName(k),
+    say: (t, c, cat) => Wd.say(t, c, cat), town: () => Wd.here(), addTime: (m) => Wd.addTime(m), timeText: () => Wd.timeText(),
+    randomType: (z) => Wd.randomType(z), zoneStage: (z) => Wd.zoneStage(z), inFight: () => inFight(),
+    started: () => { lastPanel = ''; dirty = true; resume(); },
   });
   const Wd = window.EFWorld({
+    trip: () => Gt,
     R, C, FX, ZONES, VERSIONS, BOOK_NAMES, esc, fmt, rarSpan, toast, modal, addItem, dropItem, gainGold, gainXp, gotoTab, save,
-    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, adSkipRest, noteBeast, adAvailable, BAG_MAX, sfx, partyStep: (z, sim) => Pt.roadStep(z, sim), openHall: () => { hallOpen = true; tavernOpen = false; lastPanel = ''; dirty = true; }, bagFull: () => Bg.full(), bagTokenUp: () => Bg.tokenUpgrade(), addFood: (k, n) => Bg.addFood(k, n), foodName: (k) => Bg.FOODS[k].name,
+    S: () => S, stats: () => stats, makeMonster, makeBoss, restInfo, camp, breakCamp, askHold, skipRest, adSkipRest, noteBeast, adAvailable, BAG_MAX, sfx, partyStep: (z, sim) => Pt.roadStep(z, sim), openHall: () => { hallOpen = true; tavernOpen = smithOpen = false; lastPanel = ''; dirty = true; }, openSmithy: () => { smithOpen = true; hallOpen = tavernOpen = false; lastPanel = ''; dirty = true; }, bagFull: () => Bg.full(), bagTokenUp: () => Bg.tokenUpgrade(), addFood: (k, n) => Bg.addFood(k, n), foodName: (k) => Bg.FOODS[k].name,
     dirty: () => { dirty = true; },
     openTavern: () => { tavernOpen = true; lastPanel = ''; dirty = true; },
     tavernName: () => Tv.name(),
     actDone: (z) => St.actDone(z), actName: (a) => St.actName(a), storyStep: (q, z, sim) => St.step(q, z, sim), onEvent: (z, ok, sim) => St.onEvent(z, ok, sim),
     storyKill: (m, sim) => St.kill(m, sim), storyButton: () => St.button(), storyTalk: () => St.talk(), storyHtml: () => St.html(),
     innMinutes: () => Math.round(LONG_REST_MS * Tv.innMult() / 60000),
-    onQuestClaimed: (q) => { Tv.onQuestClaimed(q); Pt.onQuestClaimed(q); },
+    onQuestClaimed: (q) => { Tv.onQuestClaimed(q); Pt.onQuestClaimed(q); Sm.onQuestClaimed(q); },
+    craftQ: () => Sm,
     setHp: () => { B.heroHpShown = S.res.hp; dirty = true; },
     onRoad: () => { resume(); dirty = true; },
     onHear: (id) => Pt.shareTown(id),
-    onTown: (z, isNew, sim, id) => { restockShop(true); Pt.onTown(z, id); if (isNew) Pt.shareTown(id); if (!sim) { sfx('town'); toast((isNew ? '🏘 New town: ' : '🏘 ') + esc(Wd.here().name)); enterTown(); St.arrive(id); } },
+    onTown: (z, isNew, sim, id) => { restockShop(true); Pt.onTown(z, id); Sm.onTown(); if (isNew) Pt.shareTown(id); if (!sim) { sfx('town'); toast((isNew ? '🏘 New town: ' : '🏘 ') + esc(Wd.here().name)); enterTown(); St.arrive(id); } },
   });
 
   // the tavern in town (js/tavern.js)
@@ -1706,6 +1735,20 @@
     closeHall: () => { hallOpen = false; lastPanel = ''; dirty = true; },
     town: () => Wd.here(),
   }, Wd);
+
+  // the Smithy: materials and salvage (js/smithy.js, DESIGN-CRAFTING.md step 1)
+  const Sm = window.EFSmithy({
+    R, esc, fmt, toast, modal, sfx, save, cellHtml,
+    S: () => S, stats: () => stats, bagFull: () => Bg.full(),
+    dirty: () => { dirty = true; },
+    say: (t, c, cat) => Wd.say(t, c, cat),
+    town: () => Wd.here(),
+    hasSmithy: (d) => Wd.has(d, 'smithy'),
+    strike: (why) => Pt.strike(why),
+    close: () => { smithOpen = false; lastPanel = ''; dirty = true; },
+    zoneName: (z) => ZONES[z].name,
+    makeQuest: (...a) => Wd.makeQuest(...a), claim: (id) => Wd.claim(id, () => { lastPanel = ''; dirty = true; }),
+  });
 
   // the campaign: four acts, one per zone, told in dialogue with choices (js/story.js)
   const St = window.EFStory({
@@ -1776,7 +1819,7 @@
     requestAnimationFrame(frame);
   }
   function startGame() {
-    Wd.ensure(); Bg.ensure(); Pt.ensure(); applySound();
+    Wd.ensure(); Bg.ensure(); Pt.ensure(); Sm.ensure(); applySound();
     recalc();
     if (!S.res.slots) C.longRest(S.res, stats);
     B.heroHpShown = S.res.hp;
@@ -1794,7 +1837,7 @@
     }
   });
   window.addEventListener('pagehide', save);
-  setInterval(() => { if (S && !document.hidden) save(); }, 15000);
+  setInterval(() => { if (S && !document.hidden) { Sm.tick(); Sm.tickJobs(); save(); } }, 15000);
 
   $('coinImg').src = SP.url('i_coin', 4);
   S = load();

@@ -241,7 +241,7 @@
     function offerQuest(p) {
       const t = data(), n = (t.pq[p.id] || 0);
       const rnd = rngOf('pq:' + p.id + ':' + n + ':' + t.day);
-      const q = Wd.makeQuest(rnd() < 0.6 ? 'hunt' : 'collect', area(), false, rnd, 90 + n, 'p:' + p.id);
+      const q = Wd.makeQuest(rnd() < 0.25 ? 'handin' : rnd() < 0.6 ? 'hunt' : 'collect', area(), false, rnd, 90 + n, 'p:' + p.id);   // a quarter ask for materials or a made piece (tuning)
       q.id = 'p:' + p.id + ':' + n; q.personal = p.id; q.giver = p.name;
       q.title = p.name.split(' ')[0] + ': ' + q.title; q.reward.tokens = 1;
       return q;

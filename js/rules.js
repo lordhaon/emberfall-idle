@@ -579,6 +579,48 @@
     const pre = PREFIX[rarity][Math.floor(R.rng() * 3)];
     return { slot, base, rarity, name: pre + ' ' + baseName, props, value: R.SELL_PRICE[rarity] };
   };
+  // ---------- crafting (DESIGN-CRAFTING.md step 3) ----------
+  // one bonus point from the slot's pool, as a drop gets them; false if every bonus is capped
+  R.addPropPoint = (it) => {
+    const pool = R.SLOT_POOL[it.slot]; if (!pool) return false;
+    for (let tries = 0; tries < 20; tries++) {
+      const k = pickWeighted(pool);
+      if ((it.props[k] || 0) >= (R.PROP_CAP[k] || 4)) continue;
+      it.props[k] = (it.props[k] || 0) + (PROP_STEP[k] || 1); return true;
+    }
+    return false;
+  };
+  // a reroll: the bonus's points are taken off and dealt again from the pool (they may land on the same bonus)
+  R.rerollProp = (it, k) => {
+    const n = Math.max(1, Math.round((it.props[k] || 0) / (PROP_STEP[k] || 1)));
+    delete it.props[k];
+    let left = 0;
+    for (let i = 0; i < n; i++) if (!R.addPropPoint(it)) left++;
+    if (left) it.props[k] = (it.props[k] || 0) + left * (PROP_STEP[k] || 1);   // points with nowhere to go stay where they were
+  };
+  // a bonus a rework may change: one from the slot's pool (not the gold or XP find every Common or Legendary is born with,
+  // unless the slot's pool has it)
+  R.canRework = (it, k) => !!(R.SLOT_POOL[it.slot] && R.SLOT_POOL[it.slot][k]);
+  // a new rarity: its name prefix and sell value follow
+  R.setRarity = (it, r) => {
+    const old = PREFIX[it.rarity] || [];
+    for (const w of old) if (it.name.indexOf(w + ' ') === 0) { it.name = pick(PREFIX[r]) + it.name.slice(w.length); break; }
+    it.rarity = r; it.value = R.SELL_PRICE[r];
+  };
+  // the user's picks 2026-12-22: the check total sets the rarity (DC per rarity); the tier caps it; tool abilities
+  R.CRAFT_DC = [0, 10, 15, 20, 25];
+  R.TIER_CAP = [2, 3, 3, 4];                       // iron Rare, silver Epic, mithral Epic, star-iron Legendary
+  R.TOOL_ABILITY = { smith: 'str', leather: 'dex', wood: 'dex', jeweler: 'dex', weaver: 'dex', alchemist: 'int', herbalism: 'wis', cook: 'wis' };
+  // the user's pick 2026-12-22: DCs scale by zone, +2 per material tier (the amount is tuning)
+  R.CRAFT_DC_TIER = 2;
+  R.craftDC = (rarity, tier) => R.CRAFT_DC[rarity] + (rarity > 0 ? R.CRAFT_DC_TIER * (tier || 0) : 0);
+  R.craftRarity = (total, tier) => { let r = 0; for (let i = 0; i < 5; i++) if (total >= R.craftDC(i, tier)) r = i; return Math.min(r, R.TIER_CAP[tier] || 0); };
+  // tuning (listed in DESIGN-CRAFTING.md): time per rarity, materials and gold to make a piece of a tier
+  R.CRAFT_MS = [5, 15, 60, 240, 720].map((m) => m * 60000);
+  R.CRAFT_MATS = 5;
+  R.CRAFT_GOLD = [50, 250, 2500, 25000];           // half the shop's price of the tier's matching rarity
+  R.CRAFT_SLOT_PRICE = [{ gold: 5000, tokens: 30 }, { gold: 25000, tokens: 60 }];   // a second and a third slot
+
   // the plain gear a class starts with
   R.startGear = (cls, race) => {
     const st = Object.assign({}, R.CLASSES[cls].start);
@@ -607,6 +649,35 @@
     return 0;
   };
   R.DROP_CHANCE = 0.12;
+
+  // ---------- tools (DESIGN-CRAFTING.md step 2) ----------
+  // 5e artisan's tools: proficiency adds the proficiency bonus to a tool check; a better kit adds its quality bonus.
+  // makes: what the tool will craft (step 3). Gathering tools need no proficiency (gathering uses skills, step 4).
+  R.TOOLS = {
+    smith: { name: "Smith's tools", makes: 'metal weapons and armor, helms, gauntlets, leggings, shields' },
+    leather: { name: "Leatherworker's tools", makes: 'light armor, boots, gloves' },
+    wood: { name: "Woodcarver's tools", makes: 'bows, crossbows, staffs, wooden shields, arrows and bolts' },
+    jeweler: { name: "Jeweler's tools", makes: 'rings, amulets, earrings' },
+    weaver: { name: "Weaver's tools", makes: 'shirts and pants' },
+    alchemist: { name: "Alchemist's supplies", makes: 'potions' },
+    herbalism: { name: 'Herbalism kit', makes: 'potions' },
+    cook: { name: "Cook's utensils", makes: 'food' },
+  };
+  R.GATHER_TOOLS = {
+    pickaxe: { name: 'Pickaxe', for: 'mining' }, woodaxe: { name: 'Woodaxe', for: 'wood cutting' },
+    knife: { name: 'Skinning knife', for: 'skinning and hunting' }, sickle: { name: 'Sickle', for: 'herbs and foraging' },
+    rod: { name: 'Fishing rod', for: 'fishing' },
+  };
+  // the user's picks 2026-12-22: plain / fine / masterwork, +0 / +1 / +2. Prices and the zone each is sold from: tuning
+  R.TOOL_QUALITY = [
+    { name: 'Plain', bonus: 0, price: 100, gatherPrice: 50, zone: 0 },
+    { name: 'Fine', bonus: 1, price: 2000, gatherPrice: 1000, zone: 1 },
+    { name: 'Masterwork', bonus: 2, price: 20000, gatherPrice: 10000, zone: 2 },
+  ];
+  R.CLASS_TOOL = { fighter: 'smith', rogue: 'leather', barbarian: 'wood', wizard: 'jeweler' };   // the user's pick 2026-12-22
+  R.TRAIN_PRICE = 1000; R.TRAIN_MS = 60 * 60 * 1000;   // tuning: learning a tool at a Smithy
+  // what a tool adds to a check (the ability modifier is added by the check itself, step 3/4)
+  R.toolBonus = (prof, profs, kits, key) => (profs && profs[key] ? prof : 0) + (kits && kits[key] != null ? R.TOOL_QUALITY[kits[key]].bonus : 0);
 
   R.POTIONS = [
     { key: 'healing', name: 'Potion of Healing', dice: [[2, 4]], bonus: 2, price: 50 },

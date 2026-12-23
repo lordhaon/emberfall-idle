@@ -834,7 +834,7 @@ const EFX = {
   // a gathering find: the hero stops at the node (kind: mining, wood, skinning, herbs, fishing; z: the material tier)
   // and works it; find: { key, n } floats the material's icon up (key as in S.mats, e.g. 'metal0'), or null for nothing
   gatherNode(kind, z, find) {
-    const K = GATHER[kind]; if (!K || M.m) return;
+    const K = GATHER[kind]; if (!K || (M.m && M.fade < 1)) return;   // a beaten monster that has faded out doesn't count
     G.node = { kind, tool: K.tool, art: nodePixels(K.node, z), x: H.x + K.dx, t: 0, dur: 2.6, find: find || null, popped: false, pop: null };
   },
   allyDown(key, down) { const a = allyOf(key); if (a) a.down = !!down; },

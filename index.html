@@ -32,6 +32,10 @@
   .bar > span { position: absolute; inset: 0; font-size: 9px; line-height: 9px; text-align: center; color: #fff; text-shadow: 0 1px 0 #000; }
   #gold { display: flex; align-items: center; gap: 4px; font-weight: 700; color: var(--ember2); }
   #gold img, .coin { width: 16px; height: 16px; image-rendering: pixelated; vertical-align: -3px; }
+  /* crafting icons (24px, pixel art); a tool's frame shows the quality owned */
+  img.mi { width: 24px; height: 24px; image-rendering: pixelated; vertical-align: middle; margin-right: 2px; }
+  img.tqn, img.tq0, img.tq1, img.tq2 { box-sizing: content-box; padding: 1px; border: 2px solid #5b5468; border-radius: 3px; background: #1e1624; }
+  img.tqn { opacity: 0.45; } img.tq1 { border-color: #4f9dff; } img.tq2 { border-color: #ffa62b; }
 
 
   /* scene */
@@ -141,6 +145,8 @@
   .cell img { width: 78%; image-rendering: pixelated; }
   .cell.empty { opacity: .35; }
   .cell .up { position: absolute; right: 1px; top: -2px; color: var(--good); font-size: 12px; font-weight: 900; text-shadow: 0 1px 0 #000; }
+  .toolrow { padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,.06); } .toolrow .toolbtns { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 5px; }
+  .cell .salv { position: absolute; left: 1px; bottom: 0; font-size: 13px; line-height: 1; color: #e0b030; text-shadow: 0 1px 0 #000, 0 0 2px #000; }
   .shead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; } .shead .subtabs { flex: 1; margin: 0; }
   .swallet { color: var(--ember2); font-weight: 700; white-space: nowrap; font-size: 13px; }
   .chips { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }

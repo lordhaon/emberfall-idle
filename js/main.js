@@ -20,7 +20,15 @@ w.onload = () => {
           const sy = document.createElement('script'); sy.src = 'js/sync.js';
           sy.onload = () => {   // then online.js (the Online tab), then game.js
             const on = document.createElement('script'); on.src = 'js/online.js';
-            on.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+            on.onload = () => {   // then smithy.js (materials and salvage), then game.js
+              const sm = document.createElement('script'); sm.src = 'js/smithy.js';
+              sm.onload = () => {   // then gather.js (gathering trips), then game.js
+                const gt = document.createElement('script'); gt.src = 'js/gather.js';
+                gt.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+                document.body.appendChild(gt);
+              };
+              document.body.appendChild(sm);
+            };
             document.body.appendChild(on);
           };
           document.body.appendChild(sy);

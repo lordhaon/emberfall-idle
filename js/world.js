@@ -21,9 +21,10 @@
   // the in-game clock (the user's pick): 25 steps = 1 day, a long rest = 8 hours, a short rest = 1 hour (5e), asking around = 2 hours
   const DAY_MIN = 1440, STEP_MIN = DAY_MIN / 25, ASK_MIN = 120, DAWN = 6 * 60;
   const ASK_DC_DOWN = 3, FALSE_RUMOR_UP = 2, QHINT_STEPS = 40, QHINT_MULT = 3;   // tuning values
-  const SIZE_HAS = { hamlet: 'an inn', village: 'an inn, a shop and a tavern', town: 'an inn, a shop, a tavern and a guild hall', base: 'everything' };
+  const SIZE_HAS = { hamlet: 'an inn', village: 'an inn, a shop and a tavern', town: 'an inn, a shop, a tavern, a guild hall and a smithy', base: 'everything' };
   // what one step rolls (the user approved these odds); 'quest' only counts with a quest that can happen here, else quiet
-  const ODDS = [['quiet', 32], ['event', 8], ['monster', 35], ['item', 6], ['chest', 5], ['npc', 5], ['quest', 6], ['party', 2], ['rare', 2.5], ['boss', 0.5]];   // party: companions, rescues, escorts
+  const ODDS = [['quiet', 28], ['gather', 4], ['event', 8],   // gather: a gathering spot (DESIGN-CRAFTING.md step 5; 4 taken from quiet, tuning)
+    ['monster', 35], ['item', 6], ['chest', 5], ['npc', 5], ['quest', 6], ['party', 2], ['rare', 2.5], ['boss', 0.5]];   // party: companions, rescues, escorts
   const MIMIC_CHANCE = 0.12;                  // a chest that is a mimic (tuning value)
   const RARE_KINDS = ['wyvern', 'behir'];     // rares from Cinderwood on; in Ashen Meadows a rare is a tougher local monster
   const RARE_CR_UP = 2, RARE_REWARD = 2;
@@ -33,6 +34,10 @@
     skull: 'Charred Bone', eyeball: 'Eye Lens', goblin: 'Goblin Trinket', skeleton: 'Old Bone', bullywug: 'Bullywug Charm',
   };
   const COLLECT_CHANCE = 0.4;
+  // hand-in quests (DESIGN-CRAFTING.md step 6, tuning): the daily board's collect slot is one half the time;
+  // what a gathering quest may ask for (material kind, where it comes from)
+  const HANDIN_DAILY = 0.5;
+  const GATHER_MATS = [['metal', 'mining, road outcrops or salvage'], ['wood', 'wood cutting, fallen trees or salvage'], ['leather', 'skinning, game tracks or salvage'], ['herb', 'gathering herbs'], ['fish', 'fishing']];
   // events: the hero tries a d20 check on the spot. save: a saving throw (adds proficiency if the class has it), else a plain check
   const EVENTS = [
     { name: 'Rope Bridge', ab: 'dex', save: true, text: 'A frayed rope bridge sways over a drop.', ok: 'You cross lightly and find a pouch on the far side.', fail: 'A plank snaps and you fall', win: 'gold', lose: 'hurt' },
@@ -332,6 +337,7 @@
       let kind = root.EF && root.EF.forceStep; if (kind) root.EF.forceStep = null;
       if (!kind) { let r = Math.random() * odds.reduce((a, o) => a + o[1], 0); for (const [k, w] of odds) { if ((r -= w) < 0) { kind = k; break; } } }
       if (kind === 'quest') { const q = questHere(z); if (q) return questStep(q, z, sim); kind = 'quiet'; }
+      if (kind === 'gather') { if (api.trip) return api.trip().roadFind(z, sim); kind = 'quiet'; }
       if (kind === 'quiet') { if (!sim) say(pick(QUIET[z])); return null; }
       if (kind === 'monster') { const m = api.makeMonster(randomType(z), z, zoneStage(z)); if (!sim) say(fill(pick(FIGHT_LINES), m.name), 'm'); return { fight: m }; }
       if (kind === 'party') return api.partyStep(z, sim);
@@ -484,7 +490,7 @@
     }
     // ---------- something for one of your quests ----------
     function questHere(z) {
-      const q = S().quests.log.filter((x) => !x.done && !x.claimed && (x.kind !== 'boss' || x.target === z) && (!x.story || x.z === z));
+      const q = S().quests.log.filter((x) => !x.done && !x.claimed && x.kind !== 'gather' && x.kind !== 'craft' && (x.kind !== 'boss' || x.target === z) && (!x.story || x.z === z));
       return q.length ? pick(q) : null;
     }
     function questStep(q, z, sim) {
@@ -510,7 +516,7 @@
       const q = S().quests, d = today();
       if (q.day === d) { autoAccept(); return false; }
       q.day = d;
-      q.log = q.log.filter((x) => x.personal || x.guild || x.story || (x.done && !x.claimed));   // personal (tavern) quests stay until done
+      q.log = q.log.filter((x) => x.personal || x.guild || x.story || x.smithy || x.toolLine || (x.done && !x.claimed));   // personal (tavern) quests stay until done
       q.board = makeBoard(d);
       autoAccept();
       return true;
@@ -524,7 +530,7 @@
       const rnd = rngOf('board:' + d + ':' + (S().name || '')), zs = openZones();
       const p = (a) => a[Math.floor(rnd() * a.length)];
       const board = [];
-      ['hunt', 'collect', 'hunt'].forEach((k) => board.push(makeQuest(k, p(zs), false, rnd, board.length, d)));
+      ['hunt', rnd() < HANDIN_DAILY ? 'handin' : 'collect', 'hunt'].forEach((k) => board.push(makeQuest(k, p(zs), false, rnd, board.length, d)));
       board.push(makeQuest(rnd() < 0.5 ? 'boss' : 'hunt', zs[zs.length - 1], true, rnd, 3, d));
       return board;
     }
@@ -534,7 +540,15 @@
       const groups = zone.enemies.map(groupOf).filter((g) => QUEST_ITEMS[g]), group = groups[Math.floor(rnd() * groups.length)];
       const ref = R.makeMonster(R.stageCrIndex(zoneTop(z)), {});
       let q;
-      if (kind === 'hunt') {
+      // a hand-in (DESIGN-CRAFTING.md step 6): a crafting quest a third of the time if you own a gear kit, else gathering
+      if (kind === 'handin') { const tools = api.craftQ ? api.craftQ().gearTools() : []; kind = tools.length && rnd() < 1 / 3 ? 'craft' : 'gather'; }
+      if (kind === 'gather') {
+        const mat = GATHER_MATS[Math.floor(rnd() * GATHER_MATS.length)], target = mat[0] + z, need = 8 + Math.floor(rnd() * 8), nm = api.craftQ().matName(target);
+        q = { kind, target, need, title: 'Gather: ' + nm, text: 'Bring ' + need + ' × ' + nm + ' (' + mat[1] + '). They are handed over.', mult: need * 0.8 };
+      } else if (kind === 'craft') {
+        const tools = api.craftQ().gearTools(), tool = tools.length ? tools[Math.floor(rnd() * tools.length)] : 'smith', min = z <= 1 ? 1 : 2;
+        q = { kind, target: { tool, min }, need: 1, title: 'Craft: ' + R.RARITIES[min].name + '+ piece', text: 'Bring a piece you made with ' + R.TOOLS[tool].name + ', ' + R.RARITIES[min].name + ' or better. It is handed over.', mult: 14 };
+      } else if (kind === 'hunt') {
         const v = ty;
         const need = bonus ? 8 + Math.floor(rnd() * 3) : 3 + Math.floor(rnd() * 3);
         q = { kind, target: v, need, title: 'Hunt: ' + api.BOOK_NAMES[v], text: 'Slay ' + need + ' × ' + api.BOOK_NAMES[v] + ' (they roam ' + zone.name + ').', mult: need * 1.5 };
@@ -560,8 +574,11 @@
     const atHall = () => T().at != null && has(here(), 'hall');
     function claim(id, after) {
       const s = S(), q = s.quests.log.find((x) => x.id === id);
+      if (q) syncHandin(q);   // a hand-in counts what you hold right now
       if (!q || !q.done || q.claimed || q.story) return;
       if (q.guild && !atHall()) return;
+      if ((q.smithy || q.toolLine) && !(api.craftQ && api.craftQ().atSmithy())) return;
+      if (q.kind === 'gather' || q.kind === 'craft') api.craftQ().questTake(q);
       q.claimed = true;
       const r = q.reward, parts = [];
       api.gainXp(r.xp); api.gainGold(r.gold); s.tokens += r.tokens;
@@ -569,10 +586,16 @@
       if (r.potions) { s.res.potions[r.potionKey] = (s.res.potions[r.potionKey] || 0) + r.potions; parts.push(r.potions + ' × ' + potionName(r.potionKey)); }
       if (r.gear) { const it = R.makeItem(R.lootRarity(r.cr, q.bonus), null, null, r.cr); const kept = api.addItem(it, true); parts.push(api.rarSpan(it) + (kept === 'sold' ? ' (bag full, sold)' : '')); }
       s.quests.log = s.quests.log.filter((x) => !x.claimed);
-      if (q.personal && api.onQuestClaimed) api.onQuestClaimed(q);
+      if (api.onQuestClaimed) api.onQuestClaimed(q);
       sfx('quest');
       api.modal('<h3>Quest complete</h3><p><b>' + esc(q.title) + '</b></p><p>' + parts.join('<br>') + '</p>', [{ text: 'OK', primary: true, fn: after }]);
       api.dirty(); api.save();
+    }
+    // a hand-in quest counts what you hold now (materials, or a made piece in the bag)
+    function syncHandin(q) {
+      if ((q.kind !== 'gather' && q.kind !== 'craft') || q.claimed || !api.craftQ) return;
+      q.have = api.craftQ().questHave(q);
+      if (q.have < q.need) q.done = false; else checkDone(q, false);
     }
     function checkDone(q, sim) {
       if (q.have >= q.need && !q.done) {
@@ -651,12 +674,14 @@
 
     // ---------- the Map tab ----------
     function questCard(q, board) {
+      if (!board) syncHandin(q);
       const r = q.reward, rw = [fmt(r.xp) + ' XP', fmt(r.gold) + 'g', r.tokens + ' token' + (r.tokens > 1 ? 's' : '')];
       if (r.gear) rw.push(q.bonus ? 'rare+ gear' : 'gear'); if (r.potions) rw.push(r.potions + ' potion' + (r.potions > 1 ? 's' : ''));
       let act;
       if (board) act = q.accepted ? '<span class="muted">accepted</span>' : '<button class="btn small" data-accept="' + esc(q.id) + '">Accept</button>';
       else if (q.story) act = '<span class="muted">' + (q.done ? '📜 return to ' + esc(q.giver) : Math.min(q.have, q.need) + ' / ' + q.need) + '</span>';
       else if (q.guild && q.done && !atHall()) act = '<span class="muted">✔ hand in at a guild hall</span>';
+      else if ((q.smithy || q.toolLine) && q.done && !api.craftQ().atSmithy()) act = '<span class="muted">✔ hand in at a Smithy</span>';
       else act = q.done ? '<button class="btn small primary" data-claim="' + esc(q.id) + '">' + (q.guild ? 'Hand in' : 'Claim') + '</button>' : '<span class="muted">' + Math.min(q.have, q.need) + ' / ' + q.need + '</span>';
       return '<div class="quest' + (q.bonus ? ' bonus' : '') + (q.done ? ' done' : '') + '"><div class="qt"><b>' + (q.bonus ? '★ ' : '') + esc(q.title) + '</b> <span class="muted">' + esc(ZONES[q.z].name) + '</span></div>' +
         '<div class="qd">' + esc(q.text) + '</div>' + (!board ? '<div class="bar qbar"><i style="width:' + Math.min(100, q.have / q.need * 100) + '%"></i></div>' : '') +
@@ -699,6 +724,7 @@
     }
     function panelMap() {
       const s = S(), t = T(), rest = api.restInfo();
+      if (api.trip && api.trip().active()) return api.trip().panelHtml() + (rest ? '<div class="restbox">' + esc(rest.text) + '</div>' : '');   // out gathering
       let h = '';
       const hd = here();
       if (t.at != null) {
@@ -725,7 +751,9 @@
         if (!rest) btns.push('<button class="btn" data-camp>Rest at the inn<small>long rest: 8 game hours, ' + api.innMinutes() + ' min</small></button>');
         if (!rest) btns.push('<button class="btn" data-wait>Wait until morning<small>sleep at the inn till dawn, ' + api.innMinutes() + ' min</small></button>');
         if (!rest) btns.push('<button class="btn" data-ask>❓ Ask around<small>2 game hours · CHA or INT</small></button>');
+        if (!rest && !t.hold && api.trip) btns.push(api.trip().townButton());
         if (has(hd, 'shop')) btns.push('<button class="btn" data-shop>Shop<small>potions and gear</small></button>');
+        if (has(hd, 'smithy')) btns.push('<button class="btn" data-smithy>' + (window.EFS ? '<img class="mi" src="' + window.EFS.url('s_smithy', 2) + '" alt="">' : '⚒') + ' Smithy<small>salvage gear into materials</small></button>');
       } else if (!rest && !t.hold) btns.push('<button class="btn" data-camp>Make camp<small>long rest, 16 min</small></button>');
       if (rest) btns.push('<button class="btn" data-breakcamp>' + (rest.kind === 'short' ? 'Stop resting' : t.at != null ? 'Leave the inn' : 'Break camp') + '<small>now: keep the HP regained so far' + (rest.kind === 'long' ? ', no spells or abilities back' : '') + '</small></button>');
       h += '<div class="mapbtns">' + btns.join('') + '</div>';
@@ -786,6 +814,8 @@
       const tv = p.querySelector('[data-tavern]'); if (tv) tv.onclick = () => api.openTavern();
       const gh = p.querySelector('[data-hall]'); if (gh) gh.onclick = () => api.openHall();
       const sh = p.querySelector('[data-shop]'); if (sh) sh.onclick = () => api.gotoTab('shop');
+      const sm = p.querySelector('[data-smithy]'); if (sm) sm.onclick = () => api.openSmithy();
+      if (api.trip) api.trip().bind(p);
       const ho = p.querySelector('[data-hold]'); if (ho) ho.onclick = () => api.askHold();
       const bo = p.querySelector('[data-buyoffer]'); if (bo) bo.onclick = buyOffer;
       const pa = p.querySelector('[data-pass]'); if (pa) pa.onclick = () => { T().offer = null; api.dirty(); };
@@ -798,8 +828,8 @@
     // Story, Daily (town board), Guild (contracts: handed in at a hall), Misc (tavern friends' jobs, side story
     // hunts, the farmer's request, the travelling merchant). Daily and Misc claim from anywhere.
     const QTABS = [['story', 'Story'], ['daily', 'Daily'], ['guild', 'Guild'], ['misc', 'Misc']];
-    const qTab = (q) => q.guild ? 'guild' : q.personal || q.side ? 'misc' : q.story ? 'story' : 'daily';
-    const readyIn = (tab) => S().quests.log.filter((q) => q.done && !q.claimed && (!tab || qTab(q) === tab)).length;
+    const qTab = (q) => q.guild ? 'guild' : q.personal || q.side || q.smithy || q.toolLine ? 'misc' : q.story ? 'story' : 'daily';
+    const readyIn = (tab) => S().quests.log.map((q) => (syncHandin(q), q)).filter((q) => q.done && !q.claimed && (!tab || qTab(q) === tab)).length;
     function questWindow(tab) {
       const s = S(), q = s.quests, t = T(), list = q.log.filter((x) => qTab(x) === tab);
       let h = '<div class="qhead"><b>📜 Quests</b><span>🎟 ' + s.tokens + ' token' + (s.tokens === 1 ? '' : 's') + '</span></div>';

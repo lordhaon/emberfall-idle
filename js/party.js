@@ -459,7 +459,7 @@
       const z = area(), b = { day: d, contracts: [], hires: [] };
       const rnd = () => Math.random();
       for (let i = 0; i < 2; i++) {
-        const q = Wd.makeQuest(i ? 'collect' : 'hunt', z, false, rnd, 200 + i, 'g:' + d);
+        const q = Wd.makeQuest(i ? (rnd() < 0.5 ? 'handin' : 'collect') : 'hunt', z, false, rnd, 200 + i, 'g:' + d);   // half the collect contracts are hand-ins (tuning)
         q.id = 'g:' + d + ':' + i; q.guild = true; q.title = 'Guild: ' + q.title; q.reward.gold = Math.round(q.reward.gold * 1.5);
         b.contracts.push({ q, taken: false });
       }
