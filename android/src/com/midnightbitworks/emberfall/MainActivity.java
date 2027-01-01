@@ -212,6 +212,11 @@ public class MainActivity extends Activity {
             catch (Exception e) { return "{\"signedIn\":false}"; }
         }
         @JavascriptInterface public void signIn() { runOnUiThread(MainActivity.this::signIn); }
+        // for bug reports: the app's version and the phone
+        @JavascriptInterface public String appVersion() {
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
+        }
+        @JavascriptInterface public String device() { return android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", Android " + android.os.Build.VERSION.RELEASE; }
         @JavascriptInterface public void signOut() {
             final String tok = prefs().getString("token", null);
             prefs().edit().clear().apply();

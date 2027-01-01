@@ -1361,6 +1361,7 @@
       R.RARITIES.slice(0, 3).map((r, i) => '<option value="' + i + '"' + (sell === i ? ' selected' : '') + '>' + r.name + (i ? ' and below' : '') + '</option>').join('') + '</select></div>';
     h += Sm.settingHtml();
     h += Sy.html();
+    h += Rp.buttonHtml();
     h += '<h3 style="margin-top:14px">About</h3><p class="muted">Emberfall Idle — rules follow D&amp;D 5e: d20 + modifier vs AC, damage dice, six ability scores, races, levels 1-20. Your hero keeps fighting for up to 8 hours while the app is closed. Art and effects drawn with pixelfx (MIT).</p>';
     h += '<div class="row"><span class="muted">Offline progress cap</span><span>8 hours</span></div>';
     h += '<div class="row"><span class="muted">Record</span><span>' + S.stats.kills + ' kills · ' + S.stats.bosses + ' bosses · ' + S.stats.downs + ' downs</span></div>';
@@ -1371,6 +1372,7 @@
   function bindPanel() {
     const p = $('panel');
     Sy.bind(p);
+    Rp.bind(p);
     p.querySelectorAll('[data-asi]').forEach((b) => b.onclick = () => { const a = b.dataset.asi; asiPick[a] = (asiPick[a] || 0) + 1; renderPanel(); });
     const rs = p.querySelector('[data-asireset]'); if (rs) rs.onclick = () => { asiPick = {}; renderPanel(); };
     const ok = p.querySelector('[data-asiok]'); if (ok) ok.onclick = () => {
@@ -1644,6 +1646,8 @@
   // ---------- the world: zone maps and the quest board (js/world.js) ----------
   // the Midnight Bitworks account in the Android app: Google sign-in and save sync (js/sync.js)
   const Sy = window.EFSync({ save: () => save(), refresh: () => { dirty = true; }, modal: (h, b) => modal(h, b), esc });
+  // bug reports and requests to Midnight Bitworks (js/report.js): the app only
+  const Rp = window.EFReport({ esc, modal, toast, Sy });
   // the Online tab: hero tag and profile cards (js/online.js)
   const picCache = {};
   const On = window.EFOnline({ Sy, esc, fmt, refresh: () => { dirty = true; }, heroName: () => (S && S.name) || '',

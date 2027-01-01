@@ -26,7 +26,11 @@ w.onload = () => {
                 const gt = document.createElement('script'); gt.src = 'js/gather.js';
                 gt.onload = () => {   // then bank.js (the guild bank), then game.js
                   const bk = document.createElement('script'); bk.src = 'js/bank.js';
-                  bk.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+                  bk.onload = () => {   // then report.js (bug reports and requests), then game.js
+                    const rp = document.createElement('script'); rp.src = 'js/report.js';
+                    rp.onload = () => { const s = document.createElement('script'); s.src = 'js/game.js'; document.body.appendChild(s); };
+                    document.body.appendChild(rp);
+                  };
                   document.body.appendChild(bk);
                 };
                 document.body.appendChild(gt);
