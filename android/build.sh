@@ -15,7 +15,7 @@ cp -r ../js/mbfx www-assets/www/js/   # our own effects engine
 mkdir -p www-assets/www/pixelfx
 cp -r ../pixelfx/core ../pixelfx/fx ../pixelfx/LICENSE.txt ../pixelfx/NOTICE.md www-assets/www/pixelfx/
 
-# the launcher icon, drawn from the Fighter sprite
+# the launcher icon (the burning d20 from pixel-art/app-icon)
 python icon.py
 
 # a signing key, made once and kept: every later APK must use the same one or it won't install as an update
